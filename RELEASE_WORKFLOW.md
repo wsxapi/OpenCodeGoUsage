@@ -1,70 +1,94 @@
-# 版本与回滚流程（稳定版 / 测试版）
+# 三代版本制度（测试版 / 正式版 / 回滚稳定版）
 
-本项目采用「稳定线 + 测试线」双线管理。GitHub 没有自动的“稳定一代 / 测试一代”概念，但通过 **分支 + 标签 + Release（预发布标记）+ 分支保护** 可以严格实现，并保证测试版不会破坏稳定版本体。
+本项目采用严格的三代制。每个程序仓库都必须同时具备以下三代，各自承担不同职责，互不覆盖。
 
-## 1. 两条线
+## 1. 三代定义
 
-| 线 | 分支 | 标签 | GitHub Release |
-|---|---|---|---|
-| 稳定线 | `main`（受保护） | `v1.0`、`v1.1`、`v1.2` … | 正式发布（不勾选 Pre-release） |
-| 测试线 | `test` | `v1.1-test.1`、`v1.1-test.2` … | 预发布（勾选 Pre-release） |
+| 代号 | 名称 | 载体 | 可见性 | 职责 |
+|---|---|---|---|---|
+| 第 1 代（最新） | 测试版（本地测试） | 本地工作区 `<项目>-local-test` 的 `test` 分支 | 仅本机，不公开、不推送测试分支 | 基于回滚稳定版开发测试；可反复试错、回滚、重来 |
+| 第 2 代 | 正式版 | 公开仓库 `wsxapi/<项目>`，稳定分支 `main` + 正式标签/Release | 公开，可被搜索到、可下载 | 只接收测试通过并验证的版本 |
+| 第 3 代 | 回滚稳定版 | 私有仓库 `wsxapi/<项目>-rollback`，稳定分支 `main` + 稳定标签 | 私有，不公开、不被搜索/下载 | 保存所有已发布的稳定基线；测试版只能基于它克隆开发，不得写坏它 |
 
-- `main` 只保留经过验证的稳定版本；禁止直接推送、禁止强推、禁止删除。
-- `test` 是当前测试迭代分支；所有未验证改动只放 `test` 或 `test/*` 分支。
-- 稳定版标签（如 `v1.0`）和对应 Release 制品永不覆盖、永不删除；新稳定版使用新版本号新标签。
+当前项目对应：
 
-## 2. 正常迭代流程
+- 第 1 代（本地测试）：`<本地项目目录>\local-test-OpenCodeGoUsage`，`test` 分支，基于回滚版 `v1.0`
+- 第 2 代（正式版）：https://github.com/wsxapi/OpenCodeGoUsage （PUBLIC）
+- 第 3 代（回滚稳定版）：https://github.com/wsxapi/OpenCodeGoUsage-rollback （PRIVATE）
 
-1. 从最新稳定版创建/重置测试线：
+## 2. 三代之间的流转规则
+
+### 第 1 代：测试版（本地测试）
+
+1. 从第 3 代私有回滚仓库克隆/更新本地测试工作区；测试分支从当前回滚稳定标签（如 `v1.0`）创建。
+2. 所有新功能、实验性改动、修复都只在**本地测试工作区**进行，不向公开正式仓库推送 `test` 分支。
+3. 测试出错：直接把本地 `test` 重置回回滚稳定标签，或用 `scripts/rollback-test.ps1` 回滚；测试工作区的失败不会影响正式版，也不会损坏回滚稳定版。
+4. 测试通过后，才进入“转正式版”流程。
+
+### 第 2 代：正式版（公开仓库）
+
+- 只通过 Pull Request 合入已验证的测试结果；`main` 分支开启保护：要求 PR、禁止强推、禁止删除、管理员同样受限。
+- 测试通过后，在公开仓库创建新版本标签（如 `v1.1`）和正式 Release（不勾选 Pre-release），上传安装包/干净版等发布文件。
+- 公开仓库历史稳定标签与 Release 永不覆盖、永不删除。
+- `v1.0` 为初始正式版：https://github.com/wsxapi/OpenCodeGoUsage/releases/tag/v1.0
+
+### 第 3 代：回滚稳定版（私有仓库）
+
+- 私有仓库 `wsxapi/<项目>-rollback` 不公开：其他人看不到、搜索不到、下载不到。
+- 保存每一代正式版对应的稳定源码、运行环境、标签和制品，作为随时可回溯的稳定基线。
+- 测试版开发只能以它为基地克隆，不得向它的 `main` 分支推送测试代码。
+- 私有仓库 `main` 同样开启保护：禁止直接推送、强推、删除；新稳定版本通过 PR 同步进来。
+- 每次正式版发布后，将正式版的稳定提交/标签/制品同步到回滚仓库，形成新的回滚稳定版；旧稳定标签继续保留。
+
+## 3. 一次完整迭代流程
+
+1. 在本地测试工作区同步回滚稳定版：
    ```powershell
    git switch test
+   git fetch rollback --tags
    git reset --hard v1.0
    ```
-2. 在 `test` 上开发并测试；测试版本打测试标签（如 `v1.1-test.1`），发布为 Pre-release。
-3. 发现测试版有问题：
-   - 直接回滚测试线：`test` 重置回当前稳定标签（`v1.0` 或最新稳定标签）；
-   - 稳定版 `main`、稳定标签和稳定 Release 完全不受影响；
-   - 在新一轮测试线中结合问题修复，再发 `v1.1-test.2`。
-4. 测试通过后，提交 Pull Request：`test` → `main`；确认差异和构建通过后合并。
-5. 在合并后的 `main` 提交上打新稳定标签（如 `v1.1`），创建正式 Release（不要勾选 Pre-release）。
-6. 然后从新的稳定版再开下一轮 `test`。
+2. 在本地测试版开发、调试、构建；测试版标签命名为 `v1.1-test.1`、`v1.1-test.2` …（只保留在本地或预发布，不作为正式版）。
+3. 测试失败：
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\rollback-test.ps1 -StableTag v1.0
+   ```
+   自动给失败测试状态打备份标签 `test-backup-时间`，并把本地 `test` 重置回稳定版；正式版和回滚稳定版不受影响。
+4. 测试通过后，把测试提交推送到公开仓库的临时分支并开 PR 合入 `main`，审核/构建通过后合并：
+   ```powershell
+   git push origin test:release/v1.1
+   gh pr create --repo wsxapi/OpenCodeGoUsage --base main --head release/v1.1 --title "Release v1.1"
+   # 检查通过后合并 PR
+   ```
+5. 在公开仓库 `main` 打稳定标签并发布正式 Release：
+   ```powershell
+   git tag -a v1.1 -m "OpenCodeGoUsage v1.1"
+   git push origin v1.1
+   gh release create v1.1 <安装包> <干净版zip> --repo wsxapi/OpenCodeGoUsage --title "OpenCodeGoUsage v1.1" --latest
+   ```
+6. 同步稳定版到私有回滚仓库（将同样的源码/文档/标签/制品提交到回滚仓库 `main` 和标签 `v1.1`，旧标签保留），使第 3 代重新成为最新稳定基线。
+7. 再从新的回滚稳定标签克隆下一轮本地测试版，继续“测试 → 稳定 → 正式 → 回滚”循环。
 
-## 3. 测试版回滚命令
+## 4. 回滚脚本
 
-脚本：`scripts/rollback-test.ps1`
+脚本：`scripts/rollback-test.ps1`（用于本地测试工作区）
 
 ```powershell
-# 只回滚本地 test 分支（回滚前会给当前 test 打备份标签 test-backup-时间）
+# 只回滚本地 test 分支到稳定标签，并自动创建 test-backup-* 备份标签
 powershell -ExecutionPolicy Bypass -File .\scripts\rollback-test.ps1 -StableTag v1.0
 
-# 同时用 --force-with-lease 推送远端 test（不会影响 main 和任何稳定标签/Release）
+# 如果本地测试工作区配置了独立测试远端，可加 -Push 用 --force-with-lease 更新测试远端
 powershell -ExecutionPolicy Bypass -File .\scripts\rollback-test.ps1 -StableTag v1.0 -Push
 ```
 
-手动等价命令：
+安全约束：回滚只作用于本地 `test` 分支（或测试远端），**永不触碰**公开正式仓库 `main`、正式稳定标签/Release，以及私有回滚仓库。
 
-```powershell
-git fetch --tags origin
-git switch test
-git tag test-backup-(Get-Date -Format yyyyMMdd-HHmmss)
-git reset --hard v1.0
-git push --force-with-lease origin test   # 仅更新 test 分支
-```
+## 5. 后续新仓库统一采用三代制
 
-## 4. 稳定版保护规则
+以后每个项目都按相同规则建立：
 
-仓库已对 `main` 开启分支保护：
+- 公开正式仓库：`wsxapi/<项目>`（public）
+- 私有回滚仓库：`wsxapi/<项目>-rollback`（private）
+- 本地测试工作区：`<本地项目目录>/local-test-<项目>`（`test` 分支从回滚稳定标签创建）
 
-- 变更只能通过 Pull Request 合并进入 `main`；
-- 禁止直接推送、强推（force push）和删除分支；
-- 测试版 `test` 无论如何重置/强制推送都不会改动 `main`；
-- 稳定标签与 Release 不可变；出现改错时，回滚 `test` 或从稳定标签新开修复分支，不在旧稳定标签上覆盖。
-
-## 5. 紧急修复
-
-若稳定版本身需要修复：
-
-1. 从稳定标签新开修复分支（如 `hotfix/v1.0.1`）或从 `main` 拉分支；
-2. 修复并验证后通过 PR 合入 `main`；
-3. 打新补丁标签 `v1.0.1` 并发布新的正式 Release；
-4. 将修复同步到 `test`，避免下一测试版回退该修复。
+新建仓库时同步复制本文件与 `scripts/rollback-test.ps1`，并配置两个仓库的 `main` 分支保护。
