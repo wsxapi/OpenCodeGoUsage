@@ -50,13 +50,6 @@ OpenCodeGoUsage/
 依赖 Windows 自带 .NET Framework 4.x 的 `csc.exe`（默认使用 `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`）。构建输出写入 `build-output/`。
 
 
-## 三代版本制度（测试版 / 正式版 / 回滚稳定版）
-
-- 第 1 代 · 测试版（本地测试）：本地 `local-test-OpenCodeGoUsage` 工作区，基于回滚稳定版开发测试，不公开。
-- 第 2 代 · 正式版（公开仓库）：`wsxapi/OpenCodeGoUsage`，公开可搜索、可下载，只接收测试通过的稳定版本。
-- 第 3 代 · 回滚稳定版（私有仓库）：`wsxapi/OpenCodeGoUsage-rollback`，私有保存稳定基线，测试版不得破坏它。
-- 详细规则、迭代流程与回滚命令见 [RELEASE_WORKFLOW.md](RELEASE_WORKFLOW.md)。
-
 ## 版本
 
 - 版本：v1.0
