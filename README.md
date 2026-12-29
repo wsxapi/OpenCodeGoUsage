@@ -49,6 +49,14 @@ OpenCodeGoUsage/
 
 依赖 Windows 自带 .NET Framework 4.x 的 `csc.exe`（默认使用 `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`）。构建输出写入 `build-output/`。
 
+
+## 版本线、测试与回滚
+
+- 稳定版：`main` 分支 + 稳定标签/正式 Release（如 `v1.0`）。
+- 测试版：`test` 分支 + `v*-test.*` 标签/Pre-release。
+- 测试版可回滚到稳定版，不影响 `main`、稳定标签和稳定 Release；`main` 已设置分支保护。
+- 详细流程与回滚命令见 [RELEASE_WORKFLOW.md](RELEASE_WORKFLOW.md)。
+
 ## 版本
 
 - 版本：v1.0
