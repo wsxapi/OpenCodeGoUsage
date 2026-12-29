@@ -4,7 +4,7 @@
 //   来源文件夹   : 脱敏复刻发布版（不包含本机路径）
 //   所属应用程序 : opencode-go-usage
 //   开发来源标签 : Codex开发
-//   二创三创记录 : 脱敏复刻版（2026.12.27：单文件安装器，内嵌主程序与助手脚本，不含本机数据）
+//   二创三创记录 : 脱敏复刻版（2026.12.27：单文件安装器，内嵌主程序与助手脚本）
 
 using System;
 using System.Collections.Generic;
@@ -489,7 +489,7 @@ namespace OpenCodeGoUsageSetup
             t.Location = new Point(20, 10);
             head.Controls.Add(t);
             Label sub = new Label();
-            sub.Text = "脱敏初始版 · 支持 Windows 7 / 10 / 11 · 不含任何本机数据与密钥";
+            sub.Text = "支持 Windows 7 / 10 / 11";
             sub.ForeColor = Color.FromArgb(200, 230, 220);
             sub.AutoSize = true;
             sub.Location = new Point(22, 40);
@@ -563,7 +563,7 @@ namespace OpenCodeGoUsageSetup
             info.Text = "单文件集中封装：主程序 OpenCodeGoUsage.exe + 5 个 Python 助手脚本 + README-初始状态使用说明.md + 使用文档.md + 双架构 Python 3.8.10 运行环境（amd64 / win32）。\r\n" +
                         "选择安装目录后自动释放所需文件，并按当前 Windows 架构只释放匹配的 runtime\\python38-x64 或 runtime\\python38-x86；无需另装 Python。\r\n" +
                         "运行前提：.NET Framework 4.x（Win7 需 SP1，推荐 4.8；Win10/11 自带）；安装后输入自己的 oc_sk_ API 密钥点「一键监测」即可。\r\n" +
-                        "本安装包已脱敏：不含任何 API 密钥、账号档案、日志或本机数据，首次运行为初始状态。";
+                        "首次运行为初始状态；填写自己的 API 密钥并点击「一键监测」后开始使用。";
             info.AutoSize = false;
             info.BorderStyle = BorderStyle.FixedSingle;
             info.BackColor = Color.FromArgb(245, 249, 247);
