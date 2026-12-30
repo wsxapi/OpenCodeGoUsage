@@ -1465,6 +1465,7 @@ def emit_codex_durations(days=3):
     if not os.path.isdir(base):
         return
     cutoff = (datetime.datetime.now() - datetime.timedelta(days=max(1, days))).timestamp()
+    cutoff_date = (datetime.datetime.now() - datetime.timedelta(days=max(1, days) + 1)).strftime("%Y-%m-%d")
     files = []
     for root, _dirs, names in os.walk(base):
         for name in names:
@@ -1482,11 +1483,24 @@ def emit_codex_durations(days=3):
         last_output_ts = None
         pending_end = None
         turn_effort = ""
+        # 性能优化：mtime 在近 3 天内、但文件名日期很老的大会话文件（被恢复过的旧会话，单个可达 400MB+），
+        # 只读取文件末尾 8MB（近 3 天的记录都在尾部）；避免每次刷新把几百 MB 旧日志整份逐行扫一遍。
+        base_name = os.path.basename(path)
+        mdate = re.search(r"rollout-(\d{4}-\d{2}-\d{2})T", base_name)
+        old_file = bool(mdate and mdate.group(1) < cutoff_date)
         try:
             fh = open(path, encoding="utf-8", errors="replace")
         except OSError:
             continue
         with fh:
+            if old_file:
+                try:
+                    size = os.path.getsize(path)
+                    if size > 8 * 1024 * 1024:
+                        fh.seek(size - 8 * 1024 * 1024)
+                        fh.readline()
+                except OSError:
+                    pass
             for line in fh:
                 if ('"token_usage_record"' not in line and '"response_item"' not in line
                         and '"user_message"' not in line and '"turn_context"' not in line):
