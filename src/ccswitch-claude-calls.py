@@ -242,23 +242,161 @@ TOP_REQUESTS = 300
 RESERVE_CASES = (32768, 64000, 131072)
 
 
+def _codex_log_rows_range(start_epoch):
+    """读取本机 Codex 会话日志中 start_epoch 之后的逐轮 token（用于原生 calls/hourly/daily/window）。"""
+    import glob
+    from collections import defaultdict
+    root = os.path.join(codex_home(), "sessions")
+    files = glob.glob(os.path.join(root, "**", "rollout-*.jsonl"), recursive=True)
+    start_dt = datetime.datetime.fromtimestamp(start_epoch)
+    cutoff_date = (start_dt - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    out = []
+    for path in files:
+        try:
+            if os.path.getmtime(path) < start_epoch - 2 * 86400:
+                continue
+            base = os.path.basename(path)
+            mdate = re.search(r"rollout-(\d{4}-\d{2}-\d{2})T", base)
+            old_file = bool(mdate and mdate.group(1) < cutoff_date)
+            head_model = _head_model(path)
+            file_sid = ""
+            mm = re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", base)
+            if mm:
+                file_sid = mm[0]
+            turs = []
+            tcs = []
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                if old_file:
+                    size = os.path.getsize(path)
+                    if size > 8 * 1024 * 1024:
+                        fh.seek(size - 8 * 1024 * 1024)
+                        fh.readline()
+                for line in fh:
+                    if '"input_tokens"' not in line:
+                        continue
+                    is_tur = '"token_usage_record"' in line
+                    is_tc = '"token_count"' in line
+                    if not (is_tur or is_tc):
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        continue
+                    pay = obj.get("payload") or {}
+                    if not isinstance(pay, dict):
+                        continue
+                    ts = obj.get("timestamp") or ""
+                    dt = None
+                    for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+                        try:
+                            dt = datetime.datetime.strptime(ts, fmt)
+                            break
+                        except Exception:
+                            dt = None
+                    if dt is None:
+                        continue
+                    epoch = calendar.timegm(dt.timetuple())
+                    if epoch < start_epoch:
+                        continue
+                    if is_tur:
+                        usage = pay.get("usage") or {}
+                        model = str(pay.get("model") or head_model or "")
+                        sid = str(pay.get("session_id") or pay.get("thread_id") or file_sid or "")
+                        kind = "tur"
+                    elif pay.get("type") == "token_count":
+                        usage = (pay.get("info") or {}).get("last_token_usage") or {}
+                        model = head_model
+                        sid = file_sid
+                        kind = "tc"
+                    else:
+                        continue
+                    if not isinstance(usage, dict) or not usage:
+                        continue
+                    inp = int(usage.get("input_tokens") or 0)
+                    cac = int(usage.get("cached_input_tokens") or 0)
+                    outp = int(usage.get("output_tokens") or 0)
+                    if inp + outp <= 0:
+                        continue
+                    if kind == "tur":
+                        turs.append((epoch, inp, cac, outp, model, sid))
+                    else:
+                        tcs.append((epoch, inp, cac, outp, model, sid))
+            lookup = defaultdict(list)
+            for ep, inp, cac, outp, model, sid in turs:
+                lookup[(inp, cac, outp)].append(ep)
+            merged = list(turs)
+            for e in tcs:
+                if any(abs(e[0] - x) <= 90 for x in lookup.get((e[1], e[2], e[3]), [])):
+                    continue
+                merged.append(e)
+            out.extend(merged)
+        except Exception:
+            continue
+    out.sort(key=lambda r: -r[0])
+    return out
+
+
 def load_rows(db_path, start):
-    con = sqlite3.connect("file:" + db_path.replace("\\", "/") + "?mode=ro", uri=True, timeout=5)
-    cur = con.cursor()
-    placeholders = ",".join("?" for _ in APPS)
-    sql = (
-        "select app_type, request_model, model, status_code, created_at, input_tokens, output_tokens, "
-        "cache_read_tokens, cache_creation_tokens, session_id "
-        "from proxy_request_logs where app_type in (" + placeholders + ") "
-        "and created_at >= ? order by created_at"
-    )
-    rows = cur.execute(sql, (*APPS, start)).fetchall()
-    # 统一口径：in 一律改成「非缓存输入」。Codex 行的 input_tokens 是总输入（含缓存），
-    # 需要减掉 cache_read，否则命中率、token 合计、金额都会把缓存算两遍。
     fixed = []
-    for app_type, request_model, model, status_code, created_at, inp, outp, cread, ccreate, session_id in rows:
-        fresh, cached = prompt_parts(app_type, inp, cread)
-        fixed.append((app_type, request_model, model, status_code, created_at, fresh, outp, cached, ccreate, session_id))
+    # 1) CC Switch 代理表（有则读；没有 CC Switch 也不影响后面读取本机 Codex / OpenCode 记录）
+    try:
+        if db_path and os.path.exists(db_path):
+            con = sqlite3.connect("file:" + db_path.replace("\\", "/") + "?mode=ro", uri=True, timeout=5)
+            cur = con.cursor()
+            placeholders = ",".join("?" for _ in APPS)
+            sql = (
+                "select app_type, request_model, model, status_code, created_at, input_tokens, output_tokens, "
+                "cache_read_tokens, cache_creation_tokens, session_id "
+                "from proxy_request_logs where app_type in (" + placeholders + ") "
+                "and created_at >= ? order by created_at"
+            )
+            rows = cur.execute(sql, (*APPS, start)).fetchall()
+            con.close()
+            # 统一口径：in 一律改成「非缓存输入」。Codex 行的 input_tokens 是总输入（含缓存），
+            # 需要减掉 cache_read，否则命中率、token 合计、金额都会把缓存算两遍。
+            for app_type, request_model, model, status_code, created_at, inp, outp, cread, ccreate, session_id in rows:
+                fresh, cached = prompt_parts(app_type, inp, cread)
+                fixed.append((app_type, request_model, model, status_code, created_at, fresh, outp, cached, ccreate, session_id))
+    except Exception:
+        pass
+
+    # 2) 合并 Codex 本机会话日志（Codex 直连时不走 CC Switch 代理表，代理表会停在旧日期）
+    try:
+        for ep, inp, cac, outp, model, sid in _codex_log_rows_range(start):
+            fresh = max(0, inp - cac)
+            model = model or "--"
+            dup = False
+            for pr in fixed:
+                if pr[0] == "codex" and abs(pr[4] - ep) <= 5:
+                    total_pr = int(pr[5] or 0) + int(pr[7] or 0)
+                    if abs(total_pr - inp) <= max(500, inp // 50):
+                        dup = True
+                        break
+            if dup:
+                continue
+            fixed.append(("codex", model, model, 200, ep, fresh, outp, cac, 0, sid or ""))
+    except Exception:
+        pass
+
+    # 3) 合并 OpenCode 桌面版本机库 session_message（每轮 assistant 记录）
+    try:
+        for od in _opencode_desktop_rows(10000, start):
+            ep = int(od.get("epoch") or 0)
+            if ep < start:
+                continue
+            inp = int(od.get("in") or 0)
+            outp = int(od.get("out") or 0)
+            cr = int(od.get("cr") or 0)
+            if inp + outp <= 0:
+                continue
+            try:
+                st = int(str(od.get("status") or "200"))
+            except Exception:
+                st = 200
+            model = od.get("model") or od.get("rmodel") or "--"
+            fixed.append((od.get("app") or "opencode-desktop", od.get("rmodel") or model, model, st, ep, inp, outp, cr, 0, od.get("sid") or ""))
+    except Exception:
+        pass
     return fixed
 
 
@@ -1608,7 +1746,7 @@ def _codex_log_errors(limit=30):
     return out[:limit]
 
 
-def _opencode_desktop_rows(limit=60):
+def _opencode_desktop_rows(limit=60, since_epoch=0):
     """opencode 桌面版（rune）本地库 ~/.local/share/opencode/opencode.db：
     session_message 里 type='assistant' 的每条 = 一次模型请求（含 tokens / 首字 / 完成时间 / variant）。"""
     db = opencode_db_path()
@@ -1619,18 +1757,31 @@ def _opencode_desktop_rows(limit=60):
     try:
         con = sqlite3.connect("file:" + db.replace("\\", "/") + "?mode=ro", uri=True, timeout=3)
         try:
-            rows = con.execute(
-                "select m.id, m.session_id, m.time_created, m.data, coalesce(v.title,'') "
-                "from session_message m left join session_v2 v on v.id = m.session_id "
-                "where m.type = 'assistant' order by m.time_created desc limit ?",
-                (int(limit),)).fetchall()
+            if since_epoch:
+                rows = con.execute(
+                    "select m.id, m.session_id, m.time_created, m.data, coalesce(v.title,'') "
+                    "from session_message m left join session_v2 v on v.id = m.session_id "
+                    "where m.type = 'assistant' and m.time_created >= ? order by m.time_created desc limit ?",
+                    (int(since_epoch * 1000), int(limit))).fetchall()
+            else:
+                rows = con.execute(
+                    "select m.id, m.session_id, m.time_created, m.data, coalesce(v.title,'') "
+                    "from session_message m left join session_v2 v on v.id = m.session_id "
+                    "where m.type = 'assistant' order by m.time_created desc limit ?",
+                    (int(limit),)).fetchall()
         except Exception:
             # 兼容没有 session_v2 或列结构变动的 opencode 版本：退回只读 session_message
             try:
-                rows = con.execute(
-                    "select id, session_id, time_created, data, '' from session_message "
-                    "where type = 'assistant' order by time_created desc limit ?",
-                    (int(limit),)).fetchall()
+                if since_epoch:
+                    rows = con.execute(
+                        "select id, session_id, time_created, data, '' from session_message "
+                        "where type = 'assistant' and time_created >= ? order by time_created desc limit ?",
+                        (int(since_epoch * 1000), int(limit))).fetchall()
+                else:
+                    rows = con.execute(
+                        "select id, session_id, time_created, data, '' from session_message "
+                        "where type = 'assistant' order by time_created desc limit ?",
+                        (int(limit),)).fetchall()
             except Exception:
                 rows = []
         con.close()
