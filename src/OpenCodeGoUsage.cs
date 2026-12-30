@@ -27,8 +27,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("opencode-go-usage")]
 [assembly: AssemblyCompany("Codex开发")]
 [assembly: AssemblyDescription("来源文件夹：脱敏复刻发布版（不包含本机路径）；所属应用程序：opencode-go-usage；开发来源标签：Codex开发；二创三创记录：脱敏复刻版（2026.12.27 首版；2026.12.29 更新事件警告与内置运行环境）")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 namespace OpenCodeGoUsage
 {
@@ -3003,8 +3003,7 @@ namespace OpenCodeGoUsage
                 return;
             }
             if (!File.Exists(helper)) { warnings.Add("缺少 ccswitch-claude-calls.py：" + helper); return; }
-            if (!File.Exists(db)) { warnings.Add("没有找到 CC Switch 数据库：" + db + "（未安装 CC S 时忽略；程序会改用 OpenCode 桌面版 opencode.db / 控制台日志 / 官方用量）"); return; }
-
+            // CC Switch 数据库不是必需的：没有它时助手脚本仍会合并 Codex 本机会话日志与 OpenCode 桌面版本机库。
             string sinceArg = since.ToString("yyyy-MM-dd");
             string stdout, stderr;
 
