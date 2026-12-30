@@ -27,8 +27,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("opencode-go-usage")]
 [assembly: AssemblyCompany("Codex开发")]
 [assembly: AssemblyDescription("来源文件夹：脱敏复刻发布版（不包含本机路径）；所属应用程序：opencode-go-usage；开发来源标签：Codex开发；二创三创记录：脱敏复刻版（2026.12.27 首版；2026.12.29 更新事件警告与内置运行环境）")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.0.3.0")]
 
 namespace OpenCodeGoUsage
 {
@@ -1375,12 +1375,6 @@ namespace OpenCodeGoUsage
         public bool TierAxis = false;    // true：按小时视图，左侧 9 档 token 刻度（1M … 100M+）
         public Action<string> HoverChanged = null;
 
-        private const float DomainTop = 8.0f;    // 标准线上方绘图域高度（参考脚本坐标）
-        private const float BelowH = 1.5f;       // 标准线到时间轴（0%）的高度
-        private const float CurveGapUp = 0.6f;
-        private const float CurveGapDown = 0.6f;
-        private const float DotTopUnit = 5.3f;   // 最大 token 对应的点位高度
-
         private static readonly Color CYellow = Color.FromArgb(244, 196, 48);
         private static readonly Color COrange = Color.FromArgb(243, 156, 18);
         private static readonly Color CPink = Color.FromArgb(255, 105, 180);
@@ -1420,7 +1414,7 @@ namespace OpenCodeGoUsage
             if (b == null) { return ""; }
             if (!b.HasData) { return b.HoverName + "：暂无数据"; }
             return string.Format(CultureInfo.InvariantCulture,
-                "{0}：合计 token {1}（含缓存读）｜命中率 {2:0.0}%｜输入 {3}（未命中 {4} + 缓存读 {5}）｜输出 {6}｜档位 token：<90 {7}、90~95 {8}、95~99 {9}、99~99.9 {10}、≥99.9 {11}",
+                "{0}：合计 token {1}（含缓存读；柱高按左轴 token 档位）｜平均缓存命中率 {2:0.0}%（右轴蓝点）｜输入 {3}（未命中 {4} + 缓存读 {5}）｜输出 {6}｜档位 token：<90 {7}、90~95 {8}、95~99 {9}、99~99.9 {10}、≥99.9 {11}",
                 b.HoverName, ShortTokens(b.Tokens), b.Rate,
                 ShortTokens(b.InTokens + b.CacheRead), ShortTokens(b.InTokens), ShortTokens(b.CacheRead), ShortTokens(b.OutTokens),
                 ShortTokens(b.BRed), ShortTokens(b.BWhite), ShortTokens(b.BOrange), ShortTokens(b.BPink), ShortTokens(b.BPurple));
@@ -1474,17 +1468,38 @@ namespace OpenCodeGoUsage
             }
         }
 
+        private static readonly double[] RateAnchors = new double[] { 0.0, 50.0, 80.0, 90.0, 95.0, 99.0, 99.9, 100.0 };
+
+        // 平均命中率 -> 0..1 的纵向比例（右侧专用刻度：0/50/80/90/95/99/99.9/100% 等距分段，80% 以上放大显示）
+        private static float RateFrac(double rate)
+        {
+            if (rate <= 0.0) { return 0f; }
+            if (rate >= 100.0) { return 1f; }
+            int last = RateAnchors.Length - 1;
+            for (int i = 1; i <= last; i++)
+            {
+                if (rate <= RateAnchors[i])
+                {
+                    double lo = RateAnchors[i - 1];
+                    double hi = RateAnchors[i];
+                    double f = (rate - lo) / (hi - lo);
+                    return (float)((i - 1 + f) / last);
+                }
+            }
+            return 1f;
+        }
+
         private static void DrawLegendMark(Graphics g, int index, float x, float cy)
         {
-            Color col = CYellow;
-            if (index == 1) { col = CGray; }
-            else if (index == 2) { col = COrange; }
-            else if (index == 3) { col = CPink; }
-            else if (index == 4) { col = CPurple; }
-            else if (index == 7) { col = CGreen; }
-            else if (index == 8) { col = CRed; }
-
-            if (index == 5)
+            if (index == 0)
+            {
+                // 五色堆叠柱示意
+                using (var b1 = new SolidBrush(CYellow)) { g.FillRectangle(b1, x - 6f, cy + 2f, 12f, 3f); }
+                using (var b2 = new SolidBrush(COrange)) { g.FillRectangle(b2, x - 6f, cy - 1f, 12f, 3f); }
+                using (var b3 = new SolidBrush(CPink)) { g.FillRectangle(b3, x - 6f, cy - 4f, 12f, 3f); }
+                return;
+            }
+            if (index == 6)
             {
                 using (var pen = new Pen(Color.Black, 2f))
                 {
@@ -1492,13 +1507,20 @@ namespace OpenCodeGoUsage
                 }
                 return;
             }
-            if (index == 6)
+            if (index == 7)
             {
                 using (var bW = new SolidBrush(Color.White)) { g.FillEllipse(bW, x - 6f, cy - 6f, 12f, 12f); }
                 using (var pen = new Pen(CCurve, 2.4f)) { g.DrawEllipse(pen, x - 6f, cy - 6f, 12f, 12f); }
                 using (var bB = new SolidBrush(CCurve)) { g.FillEllipse(bB, x - 2.2f, cy - 2.2f, 4.4f, 4.4f); }
                 return;
             }
+            Color col = CYellow;
+            if (index == 2) { col = CGray; }
+            else if (index == 3) { col = COrange; }
+            else if (index == 4) { col = CPink; }
+            else if (index == 5) { col = CPurple; }
+            else if (index == 8) { col = CGreen; }
+            else if (index == 9) { col = CRed; }
             using (var br = new SolidBrush(col))
             {
                 g.FillRectangle(br, x - 6f, cy - 5f, 12f, 10f);
@@ -1522,15 +1544,18 @@ namespace OpenCodeGoUsage
             using (var fBold = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold))
             using (var fX = new Font("Microsoft YaHei UI", 8.8f))
             using (var fNinety = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold))
-            using (var fYellow = new Font("Microsoft YaHei UI", 7.5f, FontStyle.Bold))
-            using (var fNote = new Font("Microsoft YaHei UI", 8.2f))
+            using (var fNote = new Font("Microsoft YaHei UI", 8f))
+            using (var fTick = new Font("Microsoft YaHei UI", 7.8f))
             using (var sfCenter = new StringFormat())
             using (var sfRight = new StringFormat())
+            using (var sfLeft = new StringFormat())
             {
                 sfCenter.Alignment = StringAlignment.Center;
                 sfCenter.LineAlignment = StringAlignment.Center;
                 sfRight.Alignment = StringAlignment.Far;
                 sfRight.LineAlignment = StringAlignment.Center;
+                sfLeft.Alignment = StringAlignment.Near;
+                sfLeft.LineAlignment = StringAlignment.Center;
 
                 // ----- 标题 -----
                 float titleY = 4f;
@@ -1544,26 +1569,27 @@ namespace OpenCodeGoUsage
                 // ----- 顶部图例（自动换行）-----
                 string[] legTexts = new string[]
                 {
-                    "黄色：<90%（掉缓存；柱长 = 该档 token 占比，越长占比越大）",
-                    "灰色：90%–95%",
-                    "橙色：95%–99%",
-                    "粉色：99%–99.9%",
-                    "紫色：≥99.9%",
-                    "标准线：90%",
-                    "蓝色波浪曲线 · 点位（上：合计 token(M) 含缓存读；下：该时段平均缓存命中率%）",
-                    "绿色：曲线上方下段（输出 token 占比）",
-                    "红色：曲线上方上段（输入 token 占比，含缓存读）"
+                    "五色堆叠柱：柱高=合计 token（左轴九档 1M→100M+），柱内=该时段命中率档位占比：",
+                    "黄：<90%（掉缓存）",
+                    "灰：90%–95%",
+                    "橙：95%–99%",
+                    "粉：99%–99.9%",
+                    "紫：≥99.9%",
+                    "黑线：90% 标准线（右侧命中率真实刻度）",
+                    "蓝曲线+圆点：该时段平均缓存命中率%（线上≥90%，线下<90%）",
+                    "绿：输出占比（红绿柱下段）",
+                    "红：输入占比（红绿柱上段，含缓存读）"
                 };
                 float legendY = titleY + 4f;
-                float lx = 70f;
-                float legendRight = W - 24f;
+                float lx = 54f;
+                float legendRight = W - 20f;
                 for (int li = 0; li < legTexts.Length; li++)
                 {
                     SizeF ls = g.MeasureString(legTexts[li], fLegend);
-                    float itemW = 16f + ls.Width + 16f;
-                    if (lx + itemW > legendRight && lx > 70f)
+                    float itemW = 16f + ls.Width + 14f;
+                    if (lx + itemW > legendRight && lx > 54f)
                     {
-                        lx = 70f;
+                        lx = 54f;
                         legendY += 19f;
                     }
                     float my = legendY + ls.Height / 2f;
@@ -1573,31 +1599,23 @@ namespace OpenCodeGoUsage
                 }
                 float plotTop = legendY + 28f;
 
-                // ----- 底部说明：按实际换行高度自适应，避免截断与挤压 -----
-                const string noteText = "说明：上方 1/5 为红绿柱区（下段绿 = 输出 token 占比，上段红 = 输入 token 含缓存读 + 未命中输入占比）；下方 4/5 为 token 刻度区（按小时自下而上 1M、5M、10M、20M、30M、50M、80M、100M、100M+，≥100M 归 100M+ 档）：蓝点按 token 档位定高，点上方标合计 token(M) 含缓存读，点下方标该时段 token 平均缓存命中率%；点位下方至时间轴为图形区：颜色代表缓存命中率区间 —— 黑色标准线 = 90%，线上自下而上 灰 90%–95%、橙 95%–99%、粉 99%–99.9%、紫 ≥99.9%，线下黄色 <90%（掉缓存）；各色柱长 = 该区间 token 占该时段 token 的统计比例；黄色柱触及底部时间轴 = 该时段触发过掉缓存事件（命中率接近 0%）。";
+                // ----- 底部说明：按实际换行高度自适应 -----
+                const string noteText = "说明：上方 1/5 为红绿柱（下段绿=输出 token 占比，上段红=输入 token 含缓存读+未命中输入占比）。下方 4/5 为复合区：柱高=该时段合计 token（左轴九档 1M、5M、10M、20M、30M、50M、80M、100M、100M+，≥100M 归 100M+ 档）；柱内五色自下而上=该时段 token 的命中率档位构成（黄<90%、灰90%–95%、橙95%–99%、粉99%–99.9%、紫≥99.9%，各段高度=该档 token 占比）。蓝色曲线+圆点=该时段平均缓存命中率%，按右侧专用百分比刻度（0%、50%、80%、90%、95%、99%、99.9%、100%，80% 以上分段放大；点旁标平均值）；黑色水平线=90% 标准线：蓝点在线上方表示平均命中率≥90%，在线下方表示<90%。";
                 float noteW = W - 60f;
                 SizeF noteSz = g.MeasureString(noteText, fNote, (int)noteW);
-                float noteH = Math.Max(18f, noteSz.Height + 8f);
+                float noteH = Math.Max(18f, noteSz.Height + 6f);
                 float noteTop = H - noteH - 4f;
                 using (var noteBrush = new SolidBrush(Color.FromArgb(68, 68, 68)))
                 {
                     g.DrawString(noteText, fNote, noteBrush, new RectangleF(30f, noteTop, noteW, noteH), sfCenter);
                 }
 
-                float plotLeft = 70f;
-                float plotRight = W - 16f;
+                float plotLeft = 62f;
+                float plotRight = W - 56f;
                 float plotW = plotRight - plotLeft;
-                float plotBottom = noteTop - 24f;      // 留 X 刻度行
-
+                float plotBottom = noteTop - 24f;
                 if (plotBottom - plotTop < 150f) { plotBottom = plotTop + 150f; }
                 float plotH = plotBottom - plotTop;
-
-                // ----- 纵向分区：上面 1/5 = 红绿柱区（固定）；下面 4/5 = token 刻度区（九档 1M→100M+ 铺满）-----
-                float zoneAEnd = plotTop + plotH / 5f;
-                float tokenZoneH = plotBottom - zoneAEnd;
-                float yTierTop = zoneAEnd + 22f;        // 100M+ 档点位（上方留 token 文字）
-                float yTierBot = plotBottom - 26f;      // 1M 档点位（下方留平均命中率%文字）
-                float y0 = plotBottom - 0.14f * tokenZoneH;   // 90% 黑色标准线（底部 14% 处）
 
                 int N = Buckets.Count;
                 if (N <= 0)
@@ -1606,9 +1624,12 @@ namespace OpenCodeGoUsage
                     return;
                 }
 
-                // 九档等距刻度：index 0=1M、1=5M、2=10M、3=20M、4=30M、5=50M、6=80M、7=100M、8=100M+
+                // ----- 纵向分区：上 1/5 = 红绿柱区；下 4/5 = token 柱（左轴九档）+ 平均命中率曲线（右轴真实百分比刻度）-----
+                float zoneAEnd = plotTop + plotH / 5f;
+
                 string[] tierLabels = new string[] { "1M", "5M", "10M", "20M", "30M", "50M", "80M", "100M", "100M+" };
                 double[] tierAnchor = new double[] { 1000000.0, 5000000.0, 10000000.0, 20000000.0, 30000000.0, 50000000.0, 80000000.0, 100000000.0 };
+                string[] rateLabels = new string[] { "0%", "50%", "80%", "90%", "95%", "99%", "99.9%", "100%" };
 
                 double maxTok = 0;
                 for (int i = 0; i < N; i++)
@@ -1616,76 +1637,101 @@ namespace OpenCodeGoUsage
                     if (Buckets[i].HasData && Buckets[i].Tokens > maxTok) { maxTok = Buckets[i].Tokens; }
                 }
 
-                // 分区线 + 九档浅灰参考线（刻度铺满 4/5 空间）
-                using (var sepPen = new Pen(Color.FromArgb(225, 225, 225), 1f))
-                {
-                    sepPen.DashStyle = DashStyle.Dash;
-                    g.DrawLine(sepPen, plotLeft, zoneAEnd, plotRight, zoneAEnd);
-                    if (TierAxis)
-                    {
-                        using (var gridPen = new Pen(Color.FromArgb(234, 234, 234), 1f))
-                        {
-                            gridPen.DashStyle = DashStyle.Dash;
-                            for (int ti = 0; ti < tierLabels.Length; ti++)
-                            {
-                                float gy = yTierBot - (ti / 8f) * (yTierBot - yTierTop);
-                                g.DrawLine(gridPen, plotLeft, gy, plotRight, gy);
-                            }
-                        }
-                    }
-                }
+                // 左轴：token 九档柱高刻度（柱底 = 1M 档，柱顶 = 该时段 token 所在档位）
+                float yTierTop = zoneAEnd + 24f;
+                float yTierBot = plotBottom - 12f;
+                if (yTierBot - yTierTop < 40f) { yTierTop = yTierBot - 40f; }
+                float tierSpan = yTierBot - yTierTop;
+
+                // 右轴：平均命中率真实刻度（0% 在底，100% 在顶；80% 以上分段放大）
+                float rateYTop = zoneAEnd + 6f;
+                float rateYBot = plotBottom - 6f;
+                float rateSpan = rateYBot - rateYTop;
+                float y0 = rateYBot - RateFrac(90.0) * rateSpan;   // 90% 黑色标准线（真实命中率刻度上的 90%）
 
                 float slotW = plotW / N;
                 _plotLeft = plotLeft;
                 _slotW = slotW;
                 float barW = slotW * 0.58f;
                 if (barW > 74f) { barW = 74f; }
-                if (barW < 3f) { barW = 3f; }
+                if (barW < 2f) { barW = 2f; }
                 int labelStep = 1;
                 if (N > 18) { labelStep = (int)Math.Ceiling(N / 18.0); }
+                bool dense = slotW < 44f;   // 点位过密时只画曲线/柱，悬停时再显示该点标签
 
-                float[] dotYArr = new float[N];
+                // 预先算好每个点位的平均命中率位置与标签矩形（供柱顶 token 标签避让，避免两个标签重叠）
+                float[] rateYArr = new float[N];
+                RectangleF[] rateChipArr = new RectangleF[N];
+                bool[] rateChipValid = new bool[N];
+                for (int i = 0; i < N; i++)
+                {
+                    rateYArr[i] = float.NaN;
+                    Bucket b = Buckets[i];
+                    if (!b.HasData || b.Tokens <= 0) { continue; }
+                    float ry = rateYBot - RateFrac(b.Rate) * rateSpan;
+                    rateYArr[i] = ry;
+                    if (!dense || i == _hoverIndex)
+                    {
+                        string tText = b.Rate.ToString("0.0", CultureInfo.InvariantCulture) + "%";
+                        SizeF tSize = g.MeasureString(tText, fBold);
+                        float chipH = tSize.Height + 2f;
+                        float chipCy;
+                        if (b.Rate >= 90.0)
+                        {
+                            // ≥90%：标签画在圆点上方，且整个标签都在 90% 标准线上方
+                            chipCy = ry - 12f - chipH / 2f;
+                            if (chipCy - chipH / 2f < rateYTop + 1f) { chipCy = ry + 12f + chipH / 2f; }
+                        }
+                        else
+                        {
+                            // <90%：标签画在圆点下方，且整个标签都在 90% 标准线下方
+                            chipCy = ry + 12f + chipH / 2f;
+                            if (chipCy + chipH / 2f > rateYBot - 1f) { chipCy = ry - 12f - chipH / 2f; }
+                        }
+                        rateChipArr[i] = new RectangleF(plotLeft + slotW * (i + 0.5f) - tSize.Width / 2f - 2f, chipCy - chipH / 2f, tSize.Width + 4f, chipH);
+                        rateChipValid[i] = true;
+                    }
+                }
 
+                // 悬停列高亮（贯穿上下两个区）
+                if (_hoverIndex >= 0 && _hoverIndex < N)
+                {
+                    using (var hl = new SolidBrush(Color.FromArgb(16, 0, 0, 0)))
+                    {
+                        g.FillRectangle(hl, plotLeft + slotW * _hoverIndex, plotTop, slotW, plotBottom - plotTop);
+                    }
+                }
+
+                // 分区线 + token 九档浅灰参考线
+                using (var sepPen = new Pen(Color.FromArgb(225, 225, 225), 1f))
+                {
+                    sepPen.DashStyle = DashStyle.Dash;
+                    g.DrawLine(sepPen, plotLeft, zoneAEnd, plotRight, zoneAEnd);
+                }
+                if (TierAxis)
+                {
+                    using (var gridPen = new Pen(Color.FromArgb(236, 236, 236), 1f))
+                    {
+                        gridPen.DashStyle = DashStyle.Dash;
+                        for (int ti = 0; ti < tierLabels.Length; ti++)
+                        {
+                            float gy = yTierBot - (ti / 8f) * tierSpan;
+                            g.DrawLine(gridPen, plotLeft, gy, plotRight, gy);
+                        }
+                    }
+                }
+
+                // ----- 红绿柱 + token 五色堆叠柱 -----
+                using (var bUp = new SolidBrush(CTextUp))
                 for (int i = 0; i < N; i++)
                 {
                     Bucket b = Buckets[i];
                     if (!b.HasData || b.Tokens <= 0) { continue; }
                     double total = b.Tokens;
-
-                    // --- 点位纵向位置（4/5 token 刻度区，九档 1M→100M+）---
-                    float frac;
-                    if (TierAxis)
-                    {
-                        double v = b.Tokens;
-                        if (v <= 1000000.0) { frac = 0f; }
-                        else if (v >= 100000000.0) { frac = 1f; }
-                        else
-                        {
-                            int ti = 0;
-                            while (ti < 8 && v > tierAnchor[ti]) { ti++; }
-                            double lo = tierAnchor[ti - 1], hi = tierAnchor[ti];
-                            frac = (float)((ti - 1 + (v - lo) / (hi - lo)) / 8.0);
-                        }
-                    }
-                    else
-                    {
-                        frac = maxTok > 0 ? (float)(b.Tokens / maxTok) : 0f;
-                    }
-                    float dotY = yTierBot - frac * (yTierBot - yTierTop);
-                    dotYArr[i] = dotY;
-
                     float cx = plotLeft + slotW * (i + 0.5f);
                     float xL = cx - barW / 2f;
 
-                    if (i == _hoverIndex)
-                    {
-                        using (var hl = new SolidBrush(Color.FromArgb(16, 0, 0, 0)))
-                        {
-                            g.FillRectangle(hl, cx - slotW / 2f, plotTop, slotW, plotBottom - plotTop);
-                        }
-                    }
-
-                    // ----- 顶部 1/5：红绿柱（整体空间按输入/输出占比各自分布）-----
+                    // 顶部 1/5：红绿柱（整体空间按输入/输出占比各自分布）
                     float zTop = plotTop + 2f;
                     float zBot = zoneAEnd - 3f;
                     float zH = zBot - zTop;
@@ -1709,123 +1755,126 @@ namespace OpenCodeGoUsage
                         }
                     }
 
-                    // ----- 点位下方 → 时间轴：图形区（随点位动态；90% 黑线分界）-----
-                    double shYellow = b.BRed / total;      // <90（掉缓存）
-                    double shGray = b.BWhite / total;      // 90%~95%
-                    double shOrange = b.BOrange / total;   // 95%~99%
-                    double shPink = b.BPink / total;       // 99%~99.9%
-                    double shPurple = b.BPurple / total;   // >=99.9%
-                    double sumAbove = shGray + shOrange + shPink + shPurple;
-
-                    float stackTop = dotY + 28f;           // 平均命中率% 标签下方，留间隙
-                    if (stackTop > y0 - 2f) { stackTop = y0 - 2f; }
-                    float aboveSpan = y0 - stackTop;
-                    if (sumAbove > 0.0 && aboveSpan > 1.5f)
+                    // 柱高（左轴 token 九档）
+                    float frac;
+                    if (TierAxis)
                     {
-                        float yCur = y0;
+                        double v = b.Tokens;
+                        if (v <= 1000000.0) { frac = 0f; }
+                        else if (v >= 100000000.0) { frac = 1f; }
+                        else
+                        {
+                            int ti = 0;
+                            while (ti < 8 && v > tierAnchor[ti]) { ti++; }
+                            double lo = tierAnchor[ti - 1], hi = tierAnchor[ti];
+                            frac = (float)((ti - 1 + (v - lo) / (hi - lo)) / 8.0);
+                        }
+                    }
+                    else
+                    {
+                        frac = maxTok > 0 ? (float)(b.Tokens / maxTok) : 0f;
+                    }
+                    float colTop = yTierBot - frac * tierSpan;
+                    float colH = yTierBot - colTop;
+                    if (colH < 2.5f) { colTop = yTierBot - 2.5f; colH = 2.5f; }
+
+                    // 柱内五色：该时段 token 按命中率档位的占比（自下而上：<90 黄 → ≥99.9 紫）
+                    double sumBands = b.BRed + b.BWhite + b.BOrange + b.BPink + b.BPurple;
+                    if (sumBands <= 0.0)
+                    {
+                        using (var bGray = new SolidBrush(Color.FromArgb(226, 230, 234)))
+                        {
+                            g.FillRectangle(bGray, xL, colTop, barW, colH);
+                        }
+                    }
+                    else
+                    {
+                        float yCur = yTierBot;
                         float h;
-                        h = (float)(shGray / sumAbove) * aboveSpan;
+                        h = (float)(b.BRed / sumBands) * colH;
+                        FillBand(g, xL, barW, yCur, h, CYellow, false);
+                        yCur -= h;
+                        h = (float)(b.BWhite / sumBands) * colH;
                         FillBand(g, xL, barW, yCur, h, CGray, false);
                         yCur -= h;
-                        h = (float)(shOrange / sumAbove) * aboveSpan;
+                        h = (float)(b.BOrange / sumBands) * colH;
                         FillBand(g, xL, barW, yCur, h, COrange, false);
                         yCur -= h;
-                        h = (float)(shPink / sumAbove) * aboveSpan;
+                        h = (float)(b.BPink / sumBands) * colH;
                         FillBand(g, xL, barW, yCur, h, CPink, false);
                         yCur -= h;
-                        h = (float)(shPurple / sumAbove) * aboveSpan;
+                        h = (float)(b.BPurple / sumBands) * colH;
                         FillBand(g, xL, barW, yCur, h, CPurple, false);
                     }
-                    // 黄色：90% 线以下；长度 = <90 档 token 占比 × 标准线以下高度（占比大时撑满并触及时间轴）
-                    if (shYellow > 0.0)
+
+                    // 柱顶：合计 token 标签（密集时只在悬停列显示）
+                    if (!dense || i == _hoverIndex)
                     {
-                        float belowH = plotBottom - y0;
-                        float hY = (float)shYellow * belowH;
-                        if (hY > 0.5f)
+                        string tokText = ShortTokens(b.Tokens);
+                        SizeF kSize = g.MeasureString(tokText, fBold);
+                        float tokLabelY = colTop - 12f;
+                        if (rateChipValid[i])
                         {
-                            using (var bY = new SolidBrush(CYellow)) { g.FillRectangle(bY, xL, y0, barW, hY); }
+                            RectangleF tr = new RectangleF(cx - kSize.Width / 2f - 1f, tokLabelY - kSize.Height / 2f, kSize.Width + 2f, kSize.Height);
+                            if (tr.IntersectsWith(rateChipArr[i])) { tokLabelY = rateChipArr[i].Top - 2f - kSize.Height / 2f; }
                         }
+                        if (tokLabelY - kSize.Height / 2f < plotTop + 1f) { tokLabelY = plotTop + 1f + kSize.Height / 2f; }
+                        using (var tokBg = new SolidBrush(Color.FromArgb(228, 255, 255, 255)))
+                        {
+                            g.FillRectangle(tokBg, cx - kSize.Width / 2f - 1f, tokLabelY - kSize.Height / 2f, kSize.Width + 2f, kSize.Height);
+                        }
+                        g.DrawString(tokText, fBold, bUp, cx, tokLabelY, sfCenter);
                     }
                 }
 
-                // ----- 90% 标准线 / 边框 / 轴文字 -----
+                // ----- 90% 标准线 + 右侧命中率刻度（先画线和刻度，再画命中率曲线/圆点/标签）-----
                 using (var penStd = new Pen(Color.Black, 2.2f))
                 {
-                    g.DrawLine(penStd, plotLeft - 4f, y0, plotRight, y0);
+                    g.DrawLine(penStd, plotLeft - 4f, y0, plotRight + 4f, y0);
                 }
-                using (var penFrame = new Pen(Color.Black, 1.6f))
+                for (int ri = 0; ri < rateLabels.Length; ri++)
                 {
-                    g.DrawLine(penFrame, plotLeft, plotTop - 4f, plotLeft, plotBottom);
-                    g.DrawLine(penFrame, plotLeft, plotBottom, plotRight, plotBottom);
-                }
-                g.DrawString("90%", fNinety, Brushes.Black, plotLeft - 8f, y0, sfRight);
-                g.DrawString("90% 标准线", fSmall, Brushes.Black, plotRight - 2f, y0 - 10f, sfRight);
-                using (var greyBrush = new SolidBrush(Color.FromArgb(85, 85, 85)))
-                {
-                    g.DrawString("时间轴 · 0%", fSmall, greyBrush, plotRight - 2f, plotBottom + 12f, sfRight);
-                }
-
-                // ----- 左侧 token 九档刻度（铺满 4/5 空间，自下而上 1M → 100M+，单列不挤）-----
-                if (TierAxis && (yTierBot - yTierTop) > 20f)
-                {
-                    using (var fTick = new Font("Microsoft YaHei UI", 8f))
-                    using (var penTick = new Pen(Color.Black, 1.4f))
+                    float ry = rateYBot - RateFrac(RateAnchors[ri]) * rateSpan;
+                    bool is90 = ri == 3;
+                    using (var penTick = new Pen(is90 ? Color.Black : Color.FromArgb(120, 120, 120), is90 ? 1.8f : 1f))
                     {
-                        for (int ti = 0; ti < tierLabels.Length; ti++)
-                        {
-                            float ty = yTierBot - (ti / 8f) * (yTierBot - yTierTop);
-                            g.DrawLine(penTick, plotLeft - 4f, ty, plotLeft, ty);
-                            g.DrawString(tierLabels[ti], fTick, Brushes.Black, plotLeft - 8f, ty, sfRight);
-                        }
+                        g.DrawLine(penTick, plotRight, ry, plotRight + 4f, ry);
                     }
+                    if (is90) { g.DrawString(rateLabels[ri], fNinety, Brushes.Black, plotRight + 7f, ry, sfLeft); }
+                    else { g.DrawString(rateLabels[ri], fTick, Brushes.DimGray, plotRight + 7f, ry, sfLeft); }
                 }
+                g.DrawString("命中率%", fSmall, Brushes.Black, plotRight + 6f, rateYTop - 10f, sfLeft);
 
-                // ----- X 轴刻度 -----
-                for (int i = 0; i < N; i++)
-                {
-                    if (i % labelStep != 0) { continue; }
-                    float cx = plotLeft + slotW * (i + 0.5f);
-                    g.DrawString(Buckets[i].XLabel, fX, Buckets[i].HasData ? Brushes.Black : Brushes.Gray, cx, plotBottom + 12f, sfCenter);
-                }
-
-                // ----- 蓝色波浪曲线（直线段连接）-----
+                // ----- 平均缓存命中率曲线（蓝线+圆点，真实百分比刻度）-----
                 var pts = new List<PointF>();
                 for (int i = 0; i < N; i++)
                 {
-                    Bucket b = Buckets[i];
-                    if (!b.HasData || b.Tokens <= 0) { continue; }
-                    pts.Add(new PointF(plotLeft + slotW * (i + 0.5f), dotYArr[i]));
+                    if (!float.IsNaN(rateYArr[i])) { pts.Add(new PointF(plotLeft + slotW * (i + 0.5f), rateYArr[i])); }
                 }
                 if (pts.Count >= 2)
                 {
-                    using (var penCurve = new Pen(CCurve, 2.8f))
+                    using (var penCurve = new Pen(CCurve, 2.6f))
                     {
                         penCurve.LineJoin = LineJoin.Round;
                         g.DrawLines(penCurve, pts.ToArray());
                     }
                 }
-
-                // ----- 点位、平均值%、token 值 -----
-                using (var bUp = new SolidBrush(CTextUp))
+                for (int i = 0; i < N; i++)
                 {
-                    for (int i = 0; i < N; i++)
-                    {
-                        Bucket b = Buckets[i];
-                        if (!b.HasData || b.Tokens <= 0) { continue; }
-                        float cx = plotLeft + slotW * (i + 0.5f);
-                        float dotY = dotYArr[i];
+                    if (float.IsNaN(rateYArr[i])) { continue; }
+                    Bucket b = Buckets[i];
+                    float cx = plotLeft + slotW * (i + 0.5f);
+                    float ry = rateYArr[i];
 
-                        // 点下方：该时段 token 平均缓存命中率%（白底小标签，与下方图形留有间隙）
+                    if (rateChipValid[i])
+                    {
                         string tText = b.Rate.ToString("0.0", CultureInfo.InvariantCulture) + "%";
                         Color tColor;
                         if (b.Rate >= 99.9) { tColor = Color.FromArgb(106, 44, 145); }
                         else if (b.Rate >= 99.0) { tColor = Color.FromArgb(194, 24, 91); }
                         else if (b.Rate >= 95.0) { tColor = Color.FromArgb(179, 95, 0); }
                         else { tColor = Color.FromArgb(160, 40, 20); }
-                        float labelY = dotY + 16f;
-                        SizeF tSize = g.MeasureString(tText, fBold);
-                        RectangleF chip = new RectangleF(cx - tSize.Width / 2f - 2f, labelY - tSize.Height / 2f - 1f, tSize.Width + 4f, tSize.Height + 2f);
-                        if (chip.Bottom > plotBottom - 1f) { chip.Y = plotBottom - 1f - chip.Height; }
+                        RectangleF chip = rateChipArr[i];
                         using (var chipBrush = new SolidBrush(Color.FromArgb(242, 255, 255, 255)))
                         {
                             g.FillRectangle(chipBrush, chip);
@@ -1836,27 +1885,43 @@ namespace OpenCodeGoUsage
                         }
                         using (var tb = new SolidBrush(tColor))
                         {
-                            g.DrawString(tText, fBold, tb, cx, chip.Y + chip.Height / 2f, sfCenter);
+                            g.DrawString(tText, fBold, tb, chip.X + chip.Width / 2f, chip.Y + chip.Height / 2f, sfCenter);
                         }
-
-                        // 点上方：合计 token(M) 含缓存读（白底，避免与折线重叠）
-                        string tokText = ShortTokens(b.Tokens);
-                        SizeF kSize = g.MeasureString(tokText, fBold);
-                        float tokLabelY = dotY - 15f;
-                        using (var tokBg = new SolidBrush(Color.FromArgb(228, 255, 255, 255)))
-                        {
-                            g.FillRectangle(tokBg, cx - kSize.Width / 2f - 1f, tokLabelY - kSize.Height / 2f, kSize.Width + 2f, kSize.Height);
-                        }
-                        g.DrawString(tokText, fBold, bUp, cx, tokLabelY, sfCenter);
-
-                        // 点位圆圈（白底 + 蓝环 + 蓝点）
-                        using (var bw = new SolidBrush(Color.White)) { g.FillEllipse(bw, cx - 8.2f, dotY - 8.2f, 16.4f, 16.4f); }
-                        using (var penB = new Pen(CCurve, 2.6f)) { g.DrawEllipse(penB, cx - 6.2f, dotY - 6.2f, 12.4f, 12.4f); }
-                        using (var bb = new SolidBrush(CCurve)) { g.FillEllipse(bb, cx - 2.4f, dotY - 2.4f, 4.8f, 4.8f); }
                     }
+
+                    // 圆点（白底 + 蓝环 + 蓝点）
+                    using (var bw = new SolidBrush(Color.White)) { g.FillEllipse(bw, cx - 6.0f, ry - 6.0f, 12f, 12f); }
+                    using (var penB = new Pen(CCurve, 2.1f)) { g.DrawEllipse(penB, cx - 4.8f, ry - 4.8f, 9.6f, 9.6f); }
+                    using (var bb = new SolidBrush(CCurve)) { g.FillEllipse(bb, cx - 2.0f, ry - 2.0f, 4f, 4f); }
+                }
+
+                // ----- 边框 / 左侧 token 九档刻度 / X 轴刻度 -----
+                using (var penFrame = new Pen(Color.Black, 1.6f))
+                {
+                    g.DrawLine(penFrame, plotLeft, plotTop - 4f, plotLeft, plotBottom);
+                    g.DrawLine(penFrame, plotLeft, plotBottom, plotRight, plotBottom);
+                }
+                if (TierAxis && tierSpan > 20f)
+                {
+                    using (var penTick = new Pen(Color.Black, 1.4f))
+                    {
+                        for (int ti = 0; ti < tierLabels.Length; ti++)
+                        {
+                            float ty = yTierBot - (ti / 8f) * tierSpan;
+                            g.DrawLine(penTick, plotLeft - 4f, ty, plotLeft, ty);
+                            g.DrawString(tierLabels[ti], fTick, Brushes.Black, plotLeft - 7f, ty, sfRight);
+                        }
+                    }
+                }
+                for (int i = 0; i < N; i++)
+                {
+                    if (i % labelStep != 0) { continue; }
+                    float cx = plotLeft + slotW * (i + 0.5f);
+                    g.DrawString(Buckets[i].XLabel, fX, Buckets[i].HasData ? Brushes.Black : Brushes.Gray, cx, plotBottom + 12f, sfCenter);
                 }
             }
         }
+
     }
 
     internal sealed class HourlyRow
@@ -7052,7 +7117,7 @@ namespace OpenCodeGoUsage
 
             // 顶部大段说明精简为一行，放进「统计维度」同行的右侧；原说明行的高度让给图表
             var hint = new Label();
-            hint.Text = "复合分布图：上1/5 红=输入/绿=输出；下方4/5 token刻度（蓝点=合计token(M)，点下=平均命中率%）；点位下方至时间轴=图形区（颜色=命中率区间 紫≥99.9/粉99-99.9/橙95-99/灰90-95/黄<90，90%黑线；柱长=各档token占比）；悬停看明细";
+            hint.Text = "复合图：上红绿柱=输入/输出占比；下方柱高=token(左轴九档)，柱内五色=命中率档位占比(黄<90/灰90-95/橙95-99/粉99-99.9/紫≥99.9)；蓝线+点=平均命中率%(右轴真实刻度，黑线=90%标准线，线上≥90%/线下<90%)；悬停看明细";
             hint.AutoSize = true;
             hint.ForeColor = Color.DimGray;
             hint.Font = new Font("Microsoft YaHei UI", 7.8F);
@@ -13585,8 +13650,8 @@ namespace OpenCodeGoUsage
         AddSourceRow(grid, "「模型（实际）」为什么会出现 claude-fable-5：失败行（502/403/400…）上游没有返回，该列会回填成客户端请求的模型名，不代表真把 claude-fable-5 发给了上游；成功行才显示网关映射后的实际模型（如 deepseek-v4.1-flash）。", false);
         AddSourceRow(grid, "缓存命中率判定（额度页「当前缓存命中率」与弹窗）：样本只取单条 ≥5k token 的大请求，并排除冷启动（距上一条大请求 >10 分钟且完全未命中的那条不计）。判定窗口共 4 个：最近5条 / 10条 / 15条 / 20条（均为 ≥5k token 的大请求、已排除冷启动）。严格判定取样本足够的最长窗口（20 → 15 → 10 → 5），其中 15/20 条严格执行 94%；5/10 条容忍新会话工具调用的正常波动（单条未命中就是当轮新内容），只有 <80% 才算崩。60 分钟累计仅作参考显示，不参与判定。", false);
         AddSourceRow(grid, "告警阈值：实时缓存读 <94%（持续下降）或比基线（近期最好水平）猛降 ≥5 个点（如 99.9% → 94.9%）；命中后系统通知 + 程序内右下角弹窗（需手动确认，同一轮异常只提醒一次）。轮换支持状态：Claude 支持轮换（点「立即轮换会话值」并重启 Claude 桌面版）；Codex 暂未设置；OpenCode 不支持轮换。", false);
-        AddSourceRow(grid, "Token 曲线口径：紫线 = 输入 token、琥珀线 = 输出 token、青线 = 合计 token（输入 + 输出 + 缓存读，当天真实消耗）、绿线 = 缓存命中率（右轴 %，<94% 的点标红）；右轴另有三条基准线：95% 良好（青蓝）、99% 优秀（橙黄）、99.9% 最佳（紫）；命中率点位按同样档位着色，10%~95% 为白、≤10% 为红。", false);
-        AddSourceRow(grid, "左轴分档（按天，按当天最大消耗）：<5M 每格 1M；5M ~ 10M 每格 5M；10M ~ 1亿 每格 10M；≥ 1亿 用「亿」（每格 1亿）。命中率右轴默认 0~100%；双击（同一根点连点两次）命中率节点可把右轴放大到 94%~100% 基准空间。", false);
+        AddSourceRow(grid, "Token 曲线口径（复合分布图，按小时 / 按天，查看天数可选 1/3/7/14/30/90 天）：上方 1/5 红绿柱 = 输入/输出占比（上段红 = 输入 token 含缓存读 + 未命中输入，下段绿 = 输出 token）。下方 4/5：柱高 = 该时段合计 token（左轴九档 1M、5M、10M、20M、30M、50M、80M、100M、100M+，含缓存读，≥100M 归 100M+ 档）；柱内五色 = 该时段 token 的命中率档位构成（自下而上：黄 <90%、灰 90–95%、橙 95–99%、粉 99–99.9%、紫 ≥99.9%，各段高度 = 该档 token 占比）。", false);
+        AddSourceRow(grid, "命中率曲线（Token 曲线页下方 4/5 同区叠加）：蓝色曲线+圆点 = 该时段平均缓存命中率%，使用右侧专用真实百分比刻度（0%、50%、80%、90%、95%、99%、99.9%、100%，80% 以上分段放大）；点旁标签为平均值，≥90% 的标签在圆点上方，<90% 的标签在圆点下方。黑色水平线 = 90% 标准线：蓝点在线上方表示平均命中率 ≥90%，在线下方表示 <90%。点位过密（每格宽度 < 约 44 像素）时自动隐藏逐点文字标签，鼠标悬停显示该时段标签与明细。", false);
         AddSourceRow(grid, "三种月套餐推算（额度页）：① 已用按实际（含已发生异常）+ 剩余额度按“稳定后理想缓存”折算，括号内为“纯按当前实际线性外推”；② 按本账号正常基准折算 = 从官方用量导出按天剔除大异常日（单日缓存读 <50%）后按 token 加权的缓存读占比；③ 按理想缓存命中率 99% 折算。折算系数 = 缓存读占比×1 + 未命中占比×50（未命中输入单价是缓存读的 50 倍）。「本次缓存异常已吃掉」= 推算② − 推算①纯线性（只给 token 数量，不做金额换算）。", false);
         AddSourceRow(grid, "月额度与价目来源：官方 /v1/models（每模型 go.monthly_usage = Go 套餐美元月额度；cost = 单价与 Peak 倍数）自动同步，6 小时缓存于 history\\go-models-cache.json；取不到时回退本地表。官方文档（每月限制 / 预估请求数）见 https://opencode.ai/docs/zh-cn/go。旧版 limit-config.json 的促销倍数已停用（恒取 1.0）。", false);
             lblSrcDb = AddSourceRow(grid, "调用记录来源：" + Loader.DbPath(), false);
