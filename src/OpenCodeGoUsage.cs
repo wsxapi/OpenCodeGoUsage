@@ -28,8 +28,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("opencode-go-usage")]
 [assembly: AssemblyCompany("Codex开发")]
 [assembly: AssemblyDescription("来源文件夹：脱敏复刻发布版（不包含本机路径）；所属应用程序：opencode-go-usage；开发来源标签：Codex开发；二创三创记录：脱敏复刻版（2026.12.27 首版；2026.12.29 更新事件警告与内置运行环境）")]
-[assembly: AssemblyVersion("1.0.5.0")]
-[assembly: AssemblyFileVersion("1.0.5.0")]
+[assembly: AssemblyVersion("1.0.6.0")]
+[assembly: AssemblyFileVersion("1.0.6.0")]
 
 namespace OpenCodeGoUsage
 {
@@ -4259,7 +4259,8 @@ namespace OpenCodeGoUsage
                     catch { }
                     finally { p.Dispose(); }
                 }
-                if (target == IntPtr.Zero) { return "ERRS:未找到客户端窗口（请在客户端手动停止该会话）"; }
+                string escLabel = kind == "codex" ? "Codex/ChatGPT" : "Claude";
+                if (target == IntPtr.Zero) { return "ERRS:未找到 " + escLabel + " 客户端窗口（请在客户端手动停止该会话）"; }
                 IntPtr prev = GetForegroundWindow();
                 ShowWindow(target, 9);
                 SetForegroundWindow(target);
@@ -4268,7 +4269,7 @@ namespace OpenCodeGoUsage
                 keybd_event(0x1B, 0, 2, IntPtr.Zero);
                 Thread.Sleep(150);
                 if (prev != IntPtr.Zero && prev != target) { try { SetForegroundWindow(prev); } catch { } }
-                return "OK:已向客户端窗口发送停止按键（Esc）";
+                return "SENT:已向 " + escLabel + " 窗口发送 Esc（只发送按键，未确认该会话是否停止）";
             }
             catch (Exception ex)
             {
@@ -4307,6 +4308,7 @@ namespace OpenCodeGoUsage
         public string Phase = "normal";
         public string Reason = "";
         public string StatusText = "正常";
+        public bool InterruptUnverified;   // true=只发送了 Esc 按键，无法确认该会话真的被中断
         public long TriggerEpoch;
         public int AfterTrigger;
         public DateTime LastSeen = DateTime.MinValue;
@@ -4428,7 +4430,7 @@ namespace OpenCodeGoUsage
             RiskSessionInfo c = new RiskSessionInfo();
             c.Key = s.Key; c.AppType = s.AppType; c.AppLabel = s.AppLabel; c.SessionId = s.SessionId; c.Label = s.Label; c.Model = s.Model;
             c.IsOld = s.IsOld; c.EpisodeOld = s.EpisodeOld; c.BigSeen = s.BigSeen; c.LastPct = s.LastPct; c.BaselinePct = s.BaselinePct;
-            c.TriggerPct = s.TriggerPct; c.Phase = s.Phase; c.Reason = s.Reason; c.StatusText = s.StatusText; c.TriggerEpoch = s.TriggerEpoch;
+            c.TriggerPct = s.TriggerPct; c.Phase = s.Phase; c.Reason = s.Reason; c.StatusText = s.StatusText; c.InterruptUnverified = s.InterruptUnverified; c.TriggerEpoch = s.TriggerEpoch;
             c.AfterTrigger = s.AfterTrigger; c.LastSeen = s.LastSeen; c.FirstSeen = s.FirstSeen; c.LastActionUtc = s.LastActionUtc;
             c.ProbeSessionId = s.ProbeSessionId; c.ProbeSent = s.ProbeSent; c.ProbeStable = s.ProbeStable; c.ProbeResponses = s.ProbeResponses;
             c.ProbeStartEpoch = s.ProbeStartEpoch; c.ProbeLastSentUtc = s.ProbeLastSentUtc; c.LastActionText = s.LastActionText;
@@ -4523,6 +4525,31 @@ namespace OpenCodeGoUsage
                     int consecutiveBig = 0;
                     for (int i = n - 1; i >= 0 && big[i].Total >= BigBodyTokens; i--) { consecutiveBig++; }
 
+                    // 显示修正：中断/探测后，原会话如果其实没被中断、还在继续正常请求，
+                    // 只要触发后连续 3 次大请求命中率 ≥94%，自动复核为正常并解除中断/测试状态（不再永久卡在“已中断/暂停”）。
+                    if (st.Phase == "interrupted" || st.Phase == "probing")
+                    {
+                        int tailStable = 0;
+                        double lastStablePct = -1;
+                        for (int i = n - 1; i >= 0; i--)
+                        {
+                            if (big[i].Epoch <= st.TriggerEpoch) { break; }
+                            if (big[i].Pct >= StablePct) { tailStable++; lastStablePct = big[i].Pct; }
+                            else { break; }
+                        }
+                        if (tailStable >= 3)
+                        {
+                            st.Phase = "normal";
+                            st.Reason = "";
+                            st.InterruptUnverified = false;
+                            st.StatusText = "正常（原会话中断/探测后命中率已回稳）";
+                            st.LastActionText = (st.LastActionText ?? "") + " ｜ 自动复核：其后连续 " + tailStable.ToString(CultureInfo.InvariantCulture) + " 次 ≥94%（最近 " + lastStablePct.ToString("N1", CultureInfo.InvariantCulture) + "%），已解除中断/探测状态";
+                            Log("风控自动解除：" + st.AppLabel + " / " + st.Label + " — 中断/探测后原会话仍连续 " + tailStable.ToString(CultureInfo.InvariantCulture) + " 次 ≥94%（最近 " + lastStablePct.ToString("N1", CultureInfo.InvariantCulture) + "%），判定会话已恢复正常");
+                            Notify(st.AppLabel + "「" + RiskUtil.ShortText(st.Label, 24) + "」原会话仍正常请求，已自动解除中断/探测状态");
+                            continue;
+                        }
+                    }
+
                     if (!recent)
                     {
                         if (st.Phase == "normal") { st.StatusText = "正常（最近 10 分钟无新请求）"; }
@@ -4586,6 +4613,7 @@ namespace OpenCodeGoUsage
                                 Notify(st.AppLabel + "「" + RiskUtil.ShortText(st.Label, 24) + "」缓存命中率回稳，已移出风控");
                                 st.Phase = "normal";
                                 st.Reason = "";
+                                st.InterruptUnverified = false;
                                 st.StatusText = "正常（风控期间已企稳）";
                                 continue;
                             }
@@ -4716,9 +4744,19 @@ namespace OpenCodeGoUsage
                         {
                             if (States.TryGetValue(act.Key, out st))
                             {
+                                bool sent = res.StartsWith("OK:") || res.StartsWith("SENT:");
+                                bool unverified = res.StartsWith("SENT:");
                                 st.LastActionUtc = DateTime.UtcNow;
-                                st.LastActionText = "中断：" + res;
-                                st.StatusText = res.StartsWith("OK:") ? "已中断 → 等待处理" : ("中断结果：" + RiskUtil.ShortText(res, 80));
+                                st.InterruptUnverified = unverified;
+                                st.LastActionText = "中断：" + (unverified ? res.Substring(5) : res);
+                                if (sent)
+                                {
+                                    st.StatusText = unverified ? "中断已发送（未确认是否真停止；其后连续 3 次 ≥94% 自动解除）" : "已中断 → 等待处理";
+                                }
+                                else
+                                {
+                                    st.StatusText = "中断结果：" + RiskUtil.ShortText(res, 80);
+                                }
                                 if (act.StartProbe)
                                 {
                                     st.Phase = "probing";
@@ -4728,7 +4766,7 @@ namespace OpenCodeGoUsage
                                     st.ProbeSessionId = "";
                                     st.ProbeStable = 0;
                                     st.ProbeResponses = 0;
-                                    st.StatusText = "已中断 → 新会话稳定测试（第 1 次）";
+                                    st.StatusText = unverified ? "中断已发送（未确认）→ 新会话稳定测试（第 1 次）" : "已中断 → 新会话稳定测试（第 1 次）";
                                 }
                             }
                         }
@@ -4775,6 +4813,7 @@ namespace OpenCodeGoUsage
                                 st.Phase = "normal";
                                 st.StatusText = "已恢复继续（已发送：继续）";
                                 st.Reason = "";
+                                st.InterruptUnverified = false;
                             }
                         }
                         Log("恢复原会话继续工作：" + label + " → " + res);
@@ -5531,7 +5570,7 @@ namespace OpenCodeGoUsage
                 "  · 窗口余量 / Token 曲线：识别 1M 上下文模型、窗口占用和越线预警，解析被上游拒绝的超窗请求；红/绿输入输出柱 + 缓存命中率复合曲线。边界：模型窗口按内置目录和已识别模型判断，未知模型不猜；曲线只是历史统计，不改变模型行为。",
                 "  · 来源与留档 / 控制台日志 / 官方用量：显示程序来源、二创记录与 CSV 留档；可导入 OpenCode 网页导出的 JSON/CSV 作为上游请求基线；可用 API 密钥拉取官方用量导出并按天/模型展示。边界：API 密钥不能读取浏览器私有的网页请求日志（会 401/403），需要网页登录后手工导出再导入。",
                 "  · 环境自检：路径探测、CC Switch / Claude 配置检测、Python 运行环境与助手脚本自动适配、一键监测；可一键给 Claude 写入 870K 自动压缩阈值、给 Codex 写 870K 根级阈值、一键轮换 Claude 会话值、诊断修复网关。轮换支持状态：Claude 支持轮换；Codex 暂未设置；OpenCode 不支持轮换。边界：只修改明确列出的配置文件；非 1M 或未知上下文模型不写入；Codex 会话值不自动改（只改 Claude 第三方配置）；写入前会备份，生效需完全退出并重启对应客户端。",
-                "  · 会话风控：监测缓存命中率急降/偏低、连续大额请求体（新会话 5/10 次、老会话 3/5 次；新会话连续 3 次 ≥500K 请求体直接中断），以及独立的事件风控（见下）。边界：自动执行仅在开启时对「掉缓存风控」生效；需要对应客户端在运行且可调用；事件风控绝不自动执行。",
+                "  · 会话风控：监测缓存命中率急降/偏低、连续大额请求体（新会话 5/10 次、老会话 3/5 次；新会话连续 3 次 ≥500K 请求体直接中断），以及独立的事件风控（见下）。Codex 支持程度：监测与触发判定支持；自动中断只是向 Codex/ChatGPT 窗口发送 Esc 按键，不能按会话 ID 精准定位、无法确认该会话是否真的停止（界面显示「中断已发送（未确认）」）；自动新会话测试/恢复继续走 Codex CLI，桌面版实时会话不保证生效。中断/探测后原会话若仍继续请求且连续 3 次命中率 ≥94%，程序自动复核并恢复「正常」。边界：自动执行仅在开启时对「掉缓存风控」生效；需要对应客户端在运行且可调用；事件风控绝不自动执行。",
                 "  · 事件警告（就在本页右边）：记录上游失败事件、显示会话、筛选查看、确认知悉、手动删除和覆盖规则，详见第六节。边界：只能记录和提示，不能替上游修复图片/参数/权限错误。",
                 "  · 其他：单实例、托盘常驻、防内存泄漏门禁（超阈值自动 GC/收缩）、无开机自启动、安装器登记卸载项。",
                 "  · 总体使用边界：本程序是桌面端数据查看、环境自检与风险提示工具，不代理、不修改模型请求内容，不绕过套餐/限额，不保证第三方接口始终可用；所有账号、订阅和最终计费以 OpenCode 官方为准。",
@@ -5579,7 +5618,7 @@ namespace OpenCodeGoUsage
                 "  · 确认流程：选中一条事件 → 点「查看完整事件（确认知悉）」或双击该行 → 阅读详情 → 关闭/退出时弹出确认框「请确认已清楚知悉」→ 点「是」后状态改为「已确认」并移出事件风控；点「否」保持待确认并留在详情页。",
                 "  · 事件风控范围：图片校验失败 400/400101、同类上游硬拒绝 400/413/415/422 等。它们不能看成掉缓存异常，不要当同类处理。",
                 "  · 事件风控行为：程序只记录、托盘告警、在「会话风控」里显示「事件待确认」，绝不自动中断、绝不自动发新会话稳定测试、绝不自动发送「继续」恢复工作。因为这类事件涉及使用者在不知情时把旧会话接到新会话继续工作的风险，只能由使用者本人手动操作，或使用者明确授权 AI 工具操作。只有用户在事件记录中确认知悉后，状态变为「已确认」，才会随已确认状态移出事件风控。",
-                "  · 掉缓存风控行为（对照）：只针对缓存命中率急降/偏低/连续大额请求体；开启自动执行时可按既有规则中断异常会话 → 新会话 3 次稳定测试 → 连续 3 次 ≥94% 稳定后自动回原会话发「继续」。两类风控分开计数、分开显示、分开处置；事件风控永远不会触发自动「继续」。",
+                "  · 掉缓存风控行为（对照）：只针对缓存命中率急降/偏低/连续大额请求体；开启自动执行时可按既有规则尝试中断异常会话 → 新会话 3 次稳定测试 → 连续 3 次 ≥94% 稳定后尝试回原会话发「继续」。Codex 的自动中断仅向 Codex/ChatGPT 窗口发送 Esc（未确认中断），恢复继续走 Codex CLI；若原会话实际未被中断、后续仍正常请求，连续 3 次 ≥94% 会自动复核解除中断状态。两类风控分开计数、分开显示、分开处置；事件风控永远不会触发自动「继续」。",
                 ""
             };
         }
@@ -10412,11 +10451,13 @@ namespace OpenCodeGoUsage
             return page;
         }
 
-        private static string RiskPhaseText(string phase)
+        private static string RiskPhaseText(RiskSessionInfo r)
         {
+            string phase = r != null ? r.Phase : "normal";
+            bool unverified = r != null && r.InterruptUnverified;
             if (phase == "watch") { return "风控观察"; }
-            if (phase == "probing") { return "新会话测试中"; }
-            if (phase == "interrupted") { return "已中断/暂停"; }
+            if (phase == "probing") { return unverified ? "测试中（中断未确认）" : "新会话测试中"; }
+            if (phase == "interrupted") { return unverified ? "中断已发送（未确认）" : "已中断/暂停"; }
             if (phase == "resume_pending") { return "待恢复"; }
             if (phase == "event_pending") { return "事件待确认（不自动继续）"; }
             if (phase == "event_confirmed") { return "已确认（事件移出风控）"; }
@@ -10441,7 +10482,7 @@ namespace OpenCodeGoUsage
                 else if (r.Phase == "event_confirmed") { eventConfirmed++; }
                 string pct = r.LastPct >= 0 ? r.LastPct.ToString("N1", CultureInfo.InvariantCulture) + "%" : "--";
                 int idx = gridRisk.Rows.Add(r.AppLabel, r.Label, r.Model, r.IsOld ? "老会话" : "新会话", pct,
-                    RiskPhaseText(r.Phase), r.BigSeen.ToString(CultureInfo.InvariantCulture), r.Reason, r.LastActionText);
+                    RiskPhaseText(r), r.BigSeen.ToString(CultureInfo.InvariantCulture), r.Reason, r.LastActionText);
                 riskRowKeys.Add(r.Key);
                 if (r.Phase == "watch") { gridRisk.Rows[idx].DefaultCellStyle.BackColor = Color.FromArgb(255, 248, 225); }
                 else if (r.Phase == "event_confirmed") { gridRisk.Rows[idx].DefaultCellStyle.BackColor = Color.FromArgb(235, 248, 240); }
