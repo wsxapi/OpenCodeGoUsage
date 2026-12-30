@@ -1,6 +1,6 @@
-# OpenCodeGoUsage v1.0.1
+# OpenCodeGoUsage v1.0.2
 
-OpenCode Go 额度查询 —— Windows 桌面程序（文件版本 `1.0.1.0`）。
+OpenCode Go 额度查询 —— Windows 桌面程序（文件版本 `1.0.2.0`）。
 
 本程序用于查看 OpenCode Go 套餐额度、用量统计、本机请求连通性、缓存命中、上下文窗口余量，并提供环境自检、会话风控与事件警告。程序为本地桌面工具，不代理、不修改模型请求，不绕过套餐或限额。
 
@@ -8,7 +8,7 @@ OpenCode Go 额度查询 —— Windows 桌面程序（文件版本 `1.0.1.0`）
 
 - 单文件安装包：[release/OpenCodeGoUsage-Setup.exe](release/OpenCodeGoUsage-Setup.exe)
   - 适合直接安装使用：内置主程序、5 个 Python 助手脚本、README、使用文档、`OpenCodeGoUsage.manifest` 与 Python 3.8.10 双架构运行环境（x64 / x86，按系统自动释放匹配的一套）。
-- 干净版目录包：[release/OpenCodeGoUsage-v1.0.1-clean.zip](release/OpenCodeGoUsage-v1.0.1-clean.zip)
+- 干净版目录包：[release/OpenCodeGoUsage-v1.0.2-clean.zip](release/OpenCodeGoUsage-v1.0.2-clean.zip)
   - 目录式脱敏发布包，需要本机已有 Python 3 运行环境。
 - 完整说明文档：[使用文档.md](使用文档.md)
 - 初始状态说明：[README-初始状态使用说明.md](README-初始状态使用说明.md)
@@ -31,7 +31,7 @@ OpenCode Go 额度查询 —— Windows 桌面程序（文件版本 `1.0.1.0`）
 OpenCodeGoUsage/
 ├─ src/                    # 脱敏源码与助手脚本
 ├─ runtime/                # Python 3.8.10 嵌入式运行环境压缩包（amd64 / win32）
-├─ release/                # v1.0.1 发布制品（安装包、干净版 zip）
+├─ release/                # v1.0.2 发布制品（安装包、干净版 zip）
 ├─ README.md
 ├─ README-初始状态使用说明.md
 ├─ 使用文档.md
@@ -52,5 +52,5 @@ OpenCodeGoUsage/
 
 ## 版本
 
-- 版本：v1.0.1
-- 程序/安装包文件版本：`1.0.1.0`
+- 版本：v1.0.2
+- 程序/安装包文件版本：`1.0.2.0`

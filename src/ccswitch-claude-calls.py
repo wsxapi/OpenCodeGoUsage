@@ -498,7 +498,8 @@ def emit_grouped(agg, first_key):
 
 
 def emit_hourly(rows):
-    emit_grouped(group(rows, lambda ts: "{0:02d}".format(datetime.datetime.fromtimestamp(ts).hour)),
+    # 小时桶带本机日期（YYYY-MM-DD HH），避免多天混在一个 0~23 小时里且无法看出是哪一天
+    emit_grouped(group(rows, lambda ts: datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H")),
                  lambda key: key[0])
 
 

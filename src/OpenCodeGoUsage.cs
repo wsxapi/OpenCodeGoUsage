@@ -27,8 +27,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("opencode-go-usage")]
 [assembly: AssemblyCompany("Codex开发")]
 [assembly: AssemblyDescription("来源文件夹：脱敏复刻发布版（不包含本机路径）；所属应用程序：opencode-go-usage；开发来源标签：Codex开发；二创三创记录：脱敏复刻版（2026.12.27 首版；2026.12.29 更新事件警告与内置运行环境）")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 namespace OpenCodeGoUsage
 {
@@ -5919,6 +5919,9 @@ namespace OpenCodeGoUsage
         private long cacheCapLinear;
         private long cacheCapNormal = -1;
         private ComboBox cboChartMode;
+        private ComboBox cboChartDays;
+        private ComboBox cboHourlyDays;
+        private bool daysComboSync;
         private Button btnChartResetZoom;
         private int chartZoomIndex = -1;
         private bool rateAxisZoom = false;
@@ -7036,6 +7039,17 @@ namespace OpenCodeGoUsage
             cboChartMode.SelectedIndexChanged += delegate { RenderChart(); };
             bar.Controls.Add(cboChartMode);
 
+            var lblChartDays = new Label();
+            lblChartDays.Text = "查看天数";
+            lblChartDays.AutoSize = true;
+            lblChartDays.ForeColor = Color.FromArgb(17, 17, 17);
+            lblChartDays.Margin = new Padding(0, 8, 6, 0);
+            bar.Controls.Add(lblChartDays);
+            cboChartDays = CreateDaysCombo();
+            cboChartDays.Margin = new Padding(0, 5, 16, 0);
+            cboChartDays.SelectedIndexChanged += delegate { if (!daysComboSync) { OnPageDaysSelected(cboChartDays); } };
+            bar.Controls.Add(cboChartDays);
+
             // 顶部大段说明精简为一行，放进「统计维度」同行的右侧；原说明行的高度让给图表
             var hint = new Label();
             hint.Text = "复合分布图：上1/5 红=输入/绿=输出；下方4/5 token刻度（蓝点=合计token(M)，点下=平均命中率%）；点位下方至时间轴=图形区（颜色=命中率区间 紫≥99.9/粉99-99.9/橙95-99/灰90-95/黄<90，90%黑线；柱长=各档token占比）；悬停看明细";
@@ -7179,24 +7193,27 @@ namespace OpenCodeGoUsage
             }
             else
             {
-                for (int h = 0; h < 24; h++)
+                var keys = new List<string>(agg.Keys);
+                keys.Sort(StringComparer.Ordinal);
+                foreach (string k in keys)
                 {
-                    string k = h.ToString("00", CultureInfo.InvariantCulture);
-                    TokenCompositeChart.Bucket b;
-                    if (!agg.TryGetValue(k, out b)) { b = new TokenCompositeChart.Bucket(); }
+                    TokenCompositeChart.Bucket b = agg[k];
                     b.HasData = b.Tokens > 0;
                     b.Rate = b.Tokens > 0 ? b.CacheRead * 100.0 / b.Tokens : 0;
-                    b.XLabel = h.ToString(CultureInfo.InvariantCulture) + "h";
-                    b.HoverName = h.ToString(CultureInfo.InvariantCulture) + ":00";
+                    // k = yyyy-MM-dd HH（本机时间）
+                    b.XLabel = k.Length >= 13 ? k.Substring(5, 5) + " " + k.Substring(11, 2) : k;
+                    b.HoverName = k + ":00";
                     list.Add(b);
                 }
             }
 
             chartTokens.Buckets = list;
             chartTokens.TierAxis = !byDay;
+            int chartDays = numDays != null ? (int)numDays.Value : 0;
+            string chartDaysTag = chartDays > 0 ? ("最近 " + chartDays.ToString(CultureInfo.InvariantCulture) + " 天 · ") : "";
             chartTokens.Title = byDay
-                ? "按天多指标复合分布图（等宽柱形 · 百分比区间 · 分时红绿）"
-                : "24 小时多指标复合分布图（等宽柱形 · 百分比区间 · 分时红绿）";
+                ? (chartDaysTag + "按天多指标复合分布图（等宽柱形 · 百分比区间 · 分时红绿）")
+                : (chartDaysTag + "按小时多指标复合分布图（含日期 · 等宽柱形 · 百分比区间 · 分时红绿）");
             chartTokens.Invalidate();
         }
 
@@ -7319,19 +7336,43 @@ namespace OpenCodeGoUsage
             var layout = new TableLayoutPanel();
             layout.Dock = DockStyle.Fill;
             layout.ColumnCount = 1;
-            layout.RowCount = 2;
+            layout.RowCount = 3;
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
+            var bar = new FlowLayoutPanel();
+            bar.Dock = DockStyle.Fill;
+            bar.WrapContents = false;
+            bar.BackColor = Color.White;
+            var lblHourDays = new Label();
+            lblHourDays.Text = "查看天数";
+            lblHourDays.AutoSize = true;
+            lblHourDays.ForeColor = Color.FromArgb(17, 17, 17);
+            lblHourDays.Margin = new Padding(0, 8, 6, 0);
+            bar.Controls.Add(lblHourDays);
+            cboHourlyDays = CreateDaysCombo();
+            cboHourlyDays.Margin = new Padding(0, 5, 16, 0);
+            cboHourlyDays.SelectedIndexChanged += delegate { if (!daysComboSync) { OnPageDaysSelected(cboHourlyDays); } };
+            bar.Controls.Add(cboHourlyDays);
+            var hint = new Label();
+            hint.Text = "选择最近天数后实时刷新；每一行带本机日期与小时（按小时分布和 Token 曲线按小时视图同步更新）";
+            hint.AutoSize = true;
+            hint.ForeColor = Color.DimGray;
+            hint.Font = new Font("Microsoft YaHei UI", 8.5F);
+            hint.Margin = new Padding(0, 9, 0, 0);
+            bar.Controls.Add(hint);
+            layout.Controls.Add(bar, 0, 0);
+
             var head = new Label();
-            head.Text = "按小时分布（本机时间，同一小时内合并统计；可上下 / 左右滑动查看）";
+            head.Text = "按小时分布（本机时间，同一小时内合并统计；每行显示日期+小时，可上下 / 左右滑动查看）";
             head.AutoSize = true;
             head.ForeColor = DeepGreen;
-            layout.Controls.Add(head, 0, 0);
+            layout.Controls.Add(head, 0, 1);
 
             txtHourly = new HourlyBarsView();
             txtHourly.Dock = DockStyle.Fill;
-            layout.Controls.Add(txtHourly, 0, 1);
+            layout.Controls.Add(txtHourly, 0, 2);
 
             page.Controls.Add(layout);
             return page;
@@ -10985,6 +11026,60 @@ namespace OpenCodeGoUsage
             RefreshData(false);
         }
 
+        private ComboBox CreateDaysCombo()
+        {
+            ComboBox cbo = new ComboBox();
+            cbo.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbo.Width = 96;
+            foreach (int d in new int[] { 1, 3, 7, 14, 30, 90 })
+            {
+                cbo.Items.Add(d.ToString(CultureInfo.InvariantCulture) + " 天");
+            }
+            cbo.SelectedIndex = 0;
+            return cbo;
+        }
+
+        private static void SyncOneDaysCombo(ComboBox cbo, int days)
+        {
+            if (cbo == null) { return; }
+            string label = days.ToString(CultureInfo.InvariantCulture) + " 天";
+            int idx = cbo.Items.IndexOf(label);
+            if (idx < 0) { idx = cbo.Items.Add(label); }
+            cbo.SelectedIndex = idx;
+        }
+
+        private void SyncDaysCombos(int days)
+        {
+            daysComboSync = true;
+            try
+            {
+                SyncOneDaysCombo(cboChartDays, days);
+                SyncOneDaysCombo(cboHourlyDays, days);
+            }
+            finally { daysComboSync = false; }
+        }
+
+        private void OnPageDaysSelected(ComboBox cbo)
+        {
+            if (daysComboSync || numDays == null) { return; }
+            if (cbo == null || cbo.SelectedItem == null) { return; }
+            string text = Convert.ToString(cbo.SelectedItem) ?? "";
+            int sp = text.IndexOf(' ');
+            if (sp > 0) { text = text.Substring(0, sp); }
+            int days;
+            if (!int.TryParse(text, out days) || days <= 0) { return; }
+            days = Math.Max((int)numDays.Minimum, Math.Min((int)numDays.Maximum, days));
+            manualDays = true;
+            daysFilling = true;
+            try
+            {
+                if ((int)numDays.Value != days) { numDays.Value = days; }
+            }
+            finally { daysFilling = false; }
+            UpdateDaysHint();
+            RefreshData(false);
+        }
+
         private void ResetDaysToSubscription()
         {
             manualDays = false;
@@ -14252,6 +14347,7 @@ namespace OpenCodeGoUsage
             mark("6 连通性表");
             RenderCallsTable(snap);
             mark("7 调用表");
+            SyncDaysCombos((int)numDays.Value);
             UpdateHourlyView(snap);
             mark("8 按小时分布");
 
@@ -14301,7 +14397,7 @@ namespace OpenCodeGoUsage
             if (txtHourly == null) { return; }
             var rows = new List<HourlyRow>();
             List<HourItem> source = snap.Hourly;
-            string header = "读法：小时 | 次数条（青绿小柱 = 这一小时请求多少，共 24 格，越多柱越长）| 请求次数 | 合计 token（= 输入 + 输出 + 缓存读）| 按应用·模型明细（×次数）";
+            string header = "读法：日期 小时（本机） | 次数条（青绿小柱 = 这一小时请求多少，共 24 格，越多柱越长）| 请求次数 | 合计 token（= 输入 + 输出 + 缓存读）| 按应用·模型明细（×次数）";
             if (source.Count == 0)
             {
                 txtHourly.SetData("（该时间段没有调用记录）", rows);
