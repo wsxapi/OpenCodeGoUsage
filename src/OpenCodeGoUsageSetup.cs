@@ -23,8 +23,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("opencode-go-usage")]
 [assembly: AssemblyCompany("Codex开发")]
 [assembly: AssemblyDescription("来源文件夹：脱敏复刻发布版（不包含本机路径）；所属应用程序：opencode-go-usage；开发来源标签：Codex开发；二创三创记录：脱敏复刻版（2026.12.27）")]
-[assembly: AssemblyVersion("1.0.5.0")]
-[assembly: AssemblyFileVersion("1.0.5.0")]
+[assembly: AssemblyVersion("1.0.6.0")]
+[assembly: AssemblyFileVersion("1.0.6.0")]
 
 namespace OpenCodeGoUsageSetup
 {
@@ -56,7 +56,7 @@ namespace OpenCodeGoUsageSetup
         public const string UninstallExe = "Uninstall-OpenCodeGoUsage.exe";
         public const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenCodeGoUsage";
         public const string AppRegPath = @"Software\OpenCodeGoUsage";
-        public const string VersionText = "1.0.5";
+        public const string VersionText = "1.0.6";
         public const string Publisher = "Codex开发";
 
         public const string RuntimeX64Resource = "payload_runtime_x64";
