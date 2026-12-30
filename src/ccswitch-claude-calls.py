@@ -1139,20 +1139,28 @@ def go_provider_ids(con):
 
 
 def emit_quota(db_path, starts, since=0):
-    con = sqlite3.connect("file:" + db_path.replace("\\", "/") + "?mode=ro", uri=True, timeout=5)
-    cur = con.cursor()
+    """套餐窗口 token：与 calls/hourly/daily 同源，合并 CC Switch 代理表 + Codex 本机会话日志 + OpenCode 桌面版；
+    不再只读 CC Switch 代理表（否则 Codex 直连/OpenCode 桌面版的近期用量会被漏掉，5 小时/每周窗口显示为 0 → 界面 --）。"""
     earliest = min(starts.values())
-    ids = go_provider_ids(con)
-    sql = ("select created_at, coalesce(model, request_model, ''), input_tokens, output_tokens, "
-           "cache_read_tokens, cache_creation_tokens, provider_id, provider_type, app_type "
-           "from proxy_request_logs where created_at >= ? order by created_at")
-    raw = cur.execute(sql, (earliest,)).fetchall()
-    rows = []
-    for created_at, model, inp, outp, cread, ccreate, provider_id, provider_type, app_type in raw:
-        if provider_id in ids:
-            rows.append((created_at, model, inp, outp, cread, ccreate, app_type or ""))
-        elif provider_type == "codex_session" and model in go_model_ids():
-            rows.append((created_at, model, inp, outp, cread, ccreate, app_type or "codex"))
+    if earliest <= 0:
+        # 所有账号·全部时间（界面「所有账号用量」）：保持快速，只读 CC Switch 代理表，不扫描全部 Codex/OpenCode 历史
+        rows = []
+        try:
+            con = sqlite3.connect("file:" + db_path.replace("\\", "/") + "?mode=ro", uri=True, timeout=5)
+            ids = go_provider_ids(con)
+            goids = go_model_ids()
+            raw = con.execute("select created_at, coalesce(model, request_model, ''), input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, provider_id, provider_type, app_type from proxy_request_logs order by created_at").fetchall()
+            con.close()
+            for created_at, model, inp, outp, cread, ccreate, provider_id, provider_type, app_type in raw:
+                if provider_id in ids or (provider_type == "codex_session" and model in goids):
+                    app = app_type or ("codex" if provider_type == "codex_session" else "")
+                    fresh, cached = prompt_parts(app, inp or 0, cread or 0)
+                    rows.append((app, model, model, 200, created_at, fresh, outp or 0, cached, ccreate or 0, ""))
+        except Exception:
+            rows = []
+    else:
+        rows = load_rows(db_path, earliest)
+    rows.sort(key=lambda r: r[4])
     limit_cfg = load_limit_config()
     for label in ("rolling", "weekly", "monthly"):
         begin = starts[label]
@@ -1160,27 +1168,28 @@ def emit_quota(db_path, starts, since=0):
         ex_tok = ex_in = ex_out = ex_cr = 0
         cost_sum = 0.0
         unknown = False
+        req_count = 0
         per_model = {}
-        for created_at, model, raw_inp, outp, raw_cread, ccreate, app_type in rows:
+        for app_type, request_model, model, status_code, created_at, raw_inp, outp, raw_cread, raw_ccreate, _sid in rows:
             if created_at < begin:
                 continue
-            # since > 0：只把“当前账号开卡之后”的记录算进本账号配额；之前的算历史，单列出来
+            inp = int(raw_inp or 0)
+            outp = int(outp or 0)
+            cread = int(raw_cread or 0)
+            ccreate = int(raw_ccreate or 0)
             if since > 0 and created_at < since:
-                ei, ec = prompt_parts(app_type, raw_inp, raw_cread)
-                ex_tok += ei + (outp or 0) + ec + (ccreate or 0)
-                ex_in += ei
-                ex_out += outp or 0
-                ex_cr += ec
+                ex_tok += inp + outp + cread + ccreate
+                ex_in += inp
+                ex_out += outp
+                ex_cr += cread
                 continue
-            inp, cread = prompt_parts(app_type, raw_inp, raw_cread)
-            outp = outp or 0
-            ccreate = ccreate or 0
             total = inp + outp + cread + ccreate
             tok += total
             tok_in += inp
             tok_out += outp
             tok_cr += cread
             tok_cc += ccreate
+            req_count += 1
             item = per_model.setdefault(model or "(unknown)", [0, 0.0])
             item[0] += total
             row_cost_value = row_cost(model, created_at, inp, outp, cread, ccreate)
@@ -1196,9 +1205,7 @@ def emit_quota(db_path, starts, since=0):
                           for name, value in order)
         print("\t".join(["QUOTA", label, str(tok), str(tok_in), str(tok_out), str(tok_cr),
                           str(tok_cc), "%.6f" % cost_sum, "1" if unknown else "0", models,
-                          str(len([1 for row in rows if row[0] >= begin])),
-                          str(ex_tok), str(ex_in), str(ex_out), str(ex_cr)]))
-
+                          str(req_count), str(ex_tok), str(ex_in), str(ex_out), str(ex_cr)]))
 
 def _opencode_catalog_ctx():
     """opencode 桌面版 opencode.db 内嵌的 models.dev 目录：模型 id -> (context, input_limit)。
