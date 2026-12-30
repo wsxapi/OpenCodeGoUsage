@@ -28,8 +28,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("opencode-go-usage")]
 [assembly: AssemblyCompany("Codex开发")]
 [assembly: AssemblyDescription("来源文件夹：脱敏复刻发布版（不包含本机路径）；所属应用程序：opencode-go-usage；开发来源标签：Codex开发；二创三创记录：脱敏复刻版（2026.12.27 首版；2026.12.29 更新事件警告与内置运行环境）")]
-[assembly: AssemblyVersion("1.0.6.0")]
-[assembly: AssemblyFileVersion("1.0.6.0")]
+[assembly: AssemblyVersion("1.0.7.0")]
+[assembly: AssemblyFileVersion("1.0.7.0")]
 
 namespace OpenCodeGoUsage
 {
@@ -8665,7 +8665,7 @@ namespace OpenCodeGoUsage
             var bar = new FlowLayoutPanel();
             bar.Dock = DockStyle.Fill;
             bar.WrapContents = false;
-            bar.AutoScroll = true;
+            bar.AutoScroll = false;   // 这里只放 3 个按钮（约 746px），不再塞长说明文字；否则会出现横向滚动条吃掉行高，按钮被压扁/被裁切
             bar.BackColor = Color.White;
 
             btnConsoleOpen = new Button();
@@ -8704,7 +8704,6 @@ namespace OpenCodeGoUsage
             btnConsoleSample.Click += delegate { BuildConsoleSample(); };
             bar.Controls.Add(btnConsoleSample);
 
-            bar.Controls.Add(PlainLabel("程序读不到浏览器登录 Cookie（API 密钥对网页私有 /console/api/request-logs 返回 403）：点「打开控制台日志页」→ 导出 → JSON/CSV → 回到本页「导入」；导入后会作为无 CC S 时的上游监控基准", 8));
             layout.Controls.Add(bar, 0, 0);
 
             lblConsoleStatus = new Label();
@@ -8712,7 +8711,8 @@ namespace OpenCodeGoUsage
             lblConsoleStatus.Dock = DockStyle.Fill;
             lblConsoleStatus.TextAlign = ContentAlignment.MiddleLeft;
             lblConsoleStatus.ForeColor = Color.DimGray;
-            lblConsoleStatus.Text = "还没导入控制台日志。点「打开控制台日志页」登录后导出，再点「导入日志导出文件」。";
+            lblConsoleStatus.AutoEllipsis = true;
+            lblConsoleStatus.Text = "还没导入控制台日志。点「打开控制台日志页」登录后导出，再点「导入日志导出文件」。程序读不到浏览器登录 Cookie（API 密钥对网页私有 /console/api/request-logs 返回 403），需从网页导出 JSON/CSV 后导入；导入后作为无 CC S 时的上游监控基准。";
             layout.Controls.Add(lblConsoleStatus, 0, 1);
 
             gridConsoleLogs = new DataGridView();
@@ -9111,7 +9111,7 @@ namespace OpenCodeGoUsage
             layout.Dock = DockStyle.Fill;
             layout.ColumnCount = 1;
             layout.RowCount = 8;
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78F));   // 工具栏：窗口窄时自动换成两行，避免横向滚动条压扁控件
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
@@ -9122,8 +9122,8 @@ namespace OpenCodeGoUsage
 
             var bar = new FlowLayoutPanel();
             bar.Dock = DockStyle.Fill;
-            bar.WrapContents = false;
-            bar.AutoScroll = true;
+            bar.WrapContents = true;    // 输入框 + 下拉框 + 按钮太多，宽度不够时自动换行
+            bar.AutoScroll = false;     // 不用横向滚动条：滚动条会吃掉行高，把按钮/输入框压扁裁切
             bar.BackColor = Color.White;
 
             bar.Controls.Add(PlainLabel("API 密钥 oc_sk_（用量 / 推理 同一把）", 8));
