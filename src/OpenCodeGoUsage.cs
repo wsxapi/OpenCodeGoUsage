@@ -19,6 +19,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Windows.Forms.DataVisualization.Charting;
 using Microsoft.Win32;
@@ -27,8 +28,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("opencode-go-usage")]
 [assembly: AssemblyCompany("Codex开发")]
 [assembly: AssemblyDescription("来源文件夹：脱敏复刻发布版（不包含本机路径）；所属应用程序：opencode-go-usage；开发来源标签：Codex开发；二创三创记录：脱敏复刻版（2026.12.27 首版；2026.12.29 更新事件警告与内置运行环境）")]
-[assembly: AssemblyVersion("1.0.3.0")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
 
 namespace OpenCodeGoUsage
 {
@@ -325,6 +326,7 @@ namespace OpenCodeGoUsage
         public List<HourItem> Daily = new List<HourItem>();
         public List<string> Warnings = new List<string>();
         public int TotalCalls;
+        public int Days;                 // 本次取数使用的统计天数（图表标题/筛选以此为准，避免与当前下拉框不同步）
         public string CodexSummary = "";
         public int BadRows;
         public string CsvPath = "";
@@ -1414,7 +1416,7 @@ namespace OpenCodeGoUsage
             if (b == null) { return ""; }
             if (!b.HasData) { return b.HoverName + "：暂无数据"; }
             return string.Format(CultureInfo.InvariantCulture,
-                "{0}：合计 token {1}（含缓存读；柱高按左轴 token 档位）｜平均缓存命中率 {2:0.0}%（右轴蓝点）｜输入 {3}（未命中 {4} + 缓存读 {5}）｜输出 {6}｜档位 token：<90 {7}、90~95 {8}、95~99 {9}、99~99.9 {10}、≥99.9 {11}",
+                "{0}：合计 token {1}（含缓存读；柱高按左轴 token 档位，蓝点在柱顶）｜平均缓存命中率 {2:0.0}%｜输入 {3}（未命中 {4} + 缓存读 {5}）｜输出 {6}｜档位 token：<90 {7}、90~95 {8}、95~99 {9}、99~99.9 {10}、≥99.9 {11}",
                 b.HoverName, ShortTokens(b.Tokens), b.Rate,
                 ShortTokens(b.InTokens + b.CacheRead), ShortTokens(b.InTokens), ShortTokens(b.CacheRead), ShortTokens(b.OutTokens),
                 ShortTokens(b.BRed), ShortTokens(b.BWhite), ShortTokens(b.BOrange), ShortTokens(b.BPink), ShortTokens(b.BPurple));
@@ -1468,27 +1470,6 @@ namespace OpenCodeGoUsage
             }
         }
 
-        private static readonly double[] RateAnchors = new double[] { 0.0, 50.0, 80.0, 90.0, 95.0, 99.0, 99.9, 100.0 };
-
-        // 平均命中率 -> 0..1 的纵向比例（右侧专用刻度：0/50/80/90/95/99/99.9/100% 等距分段，80% 以上放大显示）
-        private static float RateFrac(double rate)
-        {
-            if (rate <= 0.0) { return 0f; }
-            if (rate >= 100.0) { return 1f; }
-            int last = RateAnchors.Length - 1;
-            for (int i = 1; i <= last; i++)
-            {
-                if (rate <= RateAnchors[i])
-                {
-                    double lo = RateAnchors[i - 1];
-                    double hi = RateAnchors[i];
-                    double f = (rate - lo) / (hi - lo);
-                    return (float)((i - 1 + f) / last);
-                }
-            }
-            return 1f;
-        }
-
         private static void DrawLegendMark(Graphics g, int index, float x, float cy)
         {
             if (index == 0)
@@ -1499,32 +1480,16 @@ namespace OpenCodeGoUsage
                 using (var b3 = new SolidBrush(CPink)) { g.FillRectangle(b3, x - 6f, cy - 4f, 12f, 3f); }
                 return;
             }
-            if (index == 6)
+            if (index == 1)
             {
-                using (var pen = new Pen(Color.Black, 2f))
-                {
-                    g.DrawLine(pen, x - 8f, cy, x + 8f, cy);
-                }
-                return;
-            }
-            if (index == 7)
-            {
+                // 蓝色圆点（柱顶平均命中率点）
                 using (var bW = new SolidBrush(Color.White)) { g.FillEllipse(bW, x - 6f, cy - 6f, 12f, 12f); }
                 using (var pen = new Pen(CCurve, 2.4f)) { g.DrawEllipse(pen, x - 6f, cy - 6f, 12f, 12f); }
                 using (var bB = new SolidBrush(CCurve)) { g.FillEllipse(bB, x - 2.2f, cy - 2.2f, 4.4f, 4.4f); }
                 return;
             }
-            Color col = CYellow;
-            if (index == 2) { col = CGray; }
-            else if (index == 3) { col = COrange; }
-            else if (index == 4) { col = CPink; }
-            else if (index == 5) { col = CPurple; }
-            else if (index == 8) { col = CGreen; }
-            else if (index == 9) { col = CRed; }
-            using (var br = new SolidBrush(col))
-            {
-                g.FillRectangle(br, x - 6f, cy - 5f, 12f, 10f);
-            }
+            Color col = index == 2 ? CGreen : CRed;
+            using (var br = new SolidBrush(col)) { g.FillRectangle(br, x - 6f, cy - 5f, 12f, 10f); }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1543,9 +1508,9 @@ namespace OpenCodeGoUsage
             using (var fSmall = new Font("Microsoft YaHei UI", 8f))
             using (var fBold = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold))
             using (var fX = new Font("Microsoft YaHei UI", 8.8f))
-            using (var fNinety = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold))
             using (var fNote = new Font("Microsoft YaHei UI", 8f))
             using (var fTick = new Font("Microsoft YaHei UI", 7.8f))
+            using (var fLg = new Font("Microsoft YaHei UI", 7.2f))
             using (var sfCenter = new StringFormat())
             using (var sfRight = new StringFormat())
             using (var sfLeft = new StringFormat())
@@ -1569,14 +1534,8 @@ namespace OpenCodeGoUsage
                 // ----- 顶部图例（自动换行）-----
                 string[] legTexts = new string[]
                 {
-                    "五色堆叠柱：柱高=合计 token（左轴九档 1M→100M+），柱内=该时段命中率档位占比：",
-                    "黄：<90%（掉缓存）",
-                    "灰：90%–95%",
-                    "橙：95%–99%",
-                    "粉：99%–99.9%",
-                    "紫：≥99.9%",
-                    "黑线：90% 标准线（右侧命中率真实刻度）",
-                    "蓝曲线+圆点：该时段平均缓存命中率%（线上≥90%，线下<90%）",
+                    "五色堆叠柱：柱高=合计 token（左轴九档 1M→100M+）；柱内颜色=该段 token 实际命中率档位（对应右侧颜色图例）",
+                    "蓝色曲线+圆点：圆点在柱顶，上方标合计 token（含缓存读）、下方标该时段平均缓存命中率%",
                     "绿：输出占比（红绿柱下段）",
                     "红：输入占比（红绿柱上段，含缓存读）"
                 };
@@ -1600,7 +1559,7 @@ namespace OpenCodeGoUsage
                 float plotTop = legendY + 28f;
 
                 // ----- 底部说明：按实际换行高度自适应 -----
-                const string noteText = "说明：上方 1/5 为红绿柱（下段绿=输出 token 占比，上段红=输入 token 含缓存读+未命中输入占比）。下方 4/5 为复合区：柱高=该时段合计 token（左轴九档 1M、5M、10M、20M、30M、50M、80M、100M、100M+，≥100M 归 100M+ 档）；柱内五色自下而上=该时段 token 的命中率档位构成（黄<90%、灰90%–95%、橙95%–99%、粉99%–99.9%、紫≥99.9%，各段高度=该档 token 占比）。蓝色曲线+圆点=该时段平均缓存命中率%，按右侧专用百分比刻度（0%、50%、80%、90%、95%、99%、99.9%、100%，80% 以上分段放大；点旁标平均值）；黑色水平线=90% 标准线：蓝点在线上方表示平均命中率≥90%，在线下方表示<90%。";
+                const string noteText = "说明：上方 1/5 红绿柱 = 输出（绿，下段）/ 输入（红，上段，含缓存读 + 未命中输入）token 占比。下方 4/5 = token 复合柱：柱高 = 该时段合计 token（左轴九档 1M、5M、10M、20M、30M、50M、80M、100M、100M+，≥100M 归 100M+ 档）；柱内五色 = 该时段 token 的实际缓存命中率档位构成（黄 <90%、灰 90%–95%、橙 95%–99%、粉 99%–99.9%、紫 ≥99.9%，各段高度 = 该档 token 占比），颜色档位见右侧图例。蓝色曲线 + 圆点在柱顶：点上方标合计 token（含缓存读），点下方标该时段平均缓存命中率%（按档位着色）；平均命中率是均值，可能高于 90% 但仍含少量黄段（该时段部分请求 <90%）。";
                 float noteW = W - 60f;
                 SizeF noteSz = g.MeasureString(noteText, fNote, (int)noteW);
                 float noteH = Math.Max(18f, noteSz.Height + 6f);
@@ -1611,7 +1570,8 @@ namespace OpenCodeGoUsage
                 }
 
                 float plotLeft = 62f;
-                float plotRight = W - 56f;
+                float legendReserve = W >= 820f ? 170f : 0f;   // 右侧给「颜色=缓存命中率档位」图例留白
+                float plotRight = W - 16f - legendReserve;
                 float plotW = plotRight - plotLeft;
                 float plotBottom = noteTop - 24f;
                 if (plotBottom - plotTop < 150f) { plotBottom = plotTop + 150f; }
@@ -1624,12 +1584,10 @@ namespace OpenCodeGoUsage
                     return;
                 }
 
-                // ----- 纵向分区：上 1/5 = 红绿柱区；下 4/5 = token 柱（左轴九档）+ 平均命中率曲线（右轴真实百分比刻度）-----
+                // ----- 纵向分区：上 1/5 红绿柱区；下 4/5 token 复合柱（柱高=token，柱内颜色=命中率档位）-----
                 float zoneAEnd = plotTop + plotH / 5f;
-
                 string[] tierLabels = new string[] { "1M", "5M", "10M", "20M", "30M", "50M", "80M", "100M", "100M+" };
                 double[] tierAnchor = new double[] { 1000000.0, 5000000.0, 10000000.0, 20000000.0, 30000000.0, 50000000.0, 80000000.0, 100000000.0 };
-                string[] rateLabels = new string[] { "0%", "50%", "80%", "90%", "95%", "99%", "99.9%", "100%" };
 
                 double maxTok = 0;
                 for (int i = 0; i < N; i++)
@@ -1637,17 +1595,11 @@ namespace OpenCodeGoUsage
                     if (Buckets[i].HasData && Buckets[i].Tokens > maxTok) { maxTok = Buckets[i].Tokens; }
                 }
 
-                // 左轴：token 九档柱高刻度（柱底 = 1M 档，柱顶 = 该时段 token 所在档位）
-                float yTierTop = zoneAEnd + 24f;
-                float yTierBot = plotBottom - 12f;
+                // 左轴九档 token 刻度：1M 在底（留出蓝点下方平均命中率标签位置），100M+ 在顶
+                float yTierTop = zoneAEnd + 22f;
+                float yTierBot = plotBottom - 27f;
                 if (yTierBot - yTierTop < 40f) { yTierTop = yTierBot - 40f; }
                 float tierSpan = yTierBot - yTierTop;
-
-                // 右轴：平均命中率真实刻度（0% 在底，100% 在顶；80% 以上分段放大）
-                float rateYTop = zoneAEnd + 6f;
-                float rateYBot = plotBottom - 6f;
-                float rateSpan = rateYBot - rateYTop;
-                float y0 = rateYBot - RateFrac(90.0) * rateSpan;   // 90% 黑色标准线（真实命中率刻度上的 90%）
 
                 float slotW = plotW / N;
                 _plotLeft = plotLeft;
@@ -1657,43 +1609,9 @@ namespace OpenCodeGoUsage
                 if (barW < 2f) { barW = 2f; }
                 int labelStep = 1;
                 if (N > 18) { labelStep = (int)Math.Ceiling(N / 18.0); }
-                bool dense = slotW < 44f;   // 点位过密时只画曲线/柱，悬停时再显示该点标签
+                bool dense = slotW < 44f;   // 点位过密时只画柱/曲线/圆点，悬停时再显示该点标签
 
-                // 预先算好每个点位的平均命中率位置与标签矩形（供柱顶 token 标签避让，避免两个标签重叠）
-                float[] rateYArr = new float[N];
-                RectangleF[] rateChipArr = new RectangleF[N];
-                bool[] rateChipValid = new bool[N];
-                for (int i = 0; i < N; i++)
-                {
-                    rateYArr[i] = float.NaN;
-                    Bucket b = Buckets[i];
-                    if (!b.HasData || b.Tokens <= 0) { continue; }
-                    float ry = rateYBot - RateFrac(b.Rate) * rateSpan;
-                    rateYArr[i] = ry;
-                    if (!dense || i == _hoverIndex)
-                    {
-                        string tText = b.Rate.ToString("0.0", CultureInfo.InvariantCulture) + "%";
-                        SizeF tSize = g.MeasureString(tText, fBold);
-                        float chipH = tSize.Height + 2f;
-                        float chipCy;
-                        if (b.Rate >= 90.0)
-                        {
-                            // ≥90%：标签画在圆点上方，且整个标签都在 90% 标准线上方
-                            chipCy = ry - 12f - chipH / 2f;
-                            if (chipCy - chipH / 2f < rateYTop + 1f) { chipCy = ry + 12f + chipH / 2f; }
-                        }
-                        else
-                        {
-                            // <90%：标签画在圆点下方，且整个标签都在 90% 标准线下方
-                            chipCy = ry + 12f + chipH / 2f;
-                            if (chipCy + chipH / 2f > rateYBot - 1f) { chipCy = ry - 12f - chipH / 2f; }
-                        }
-                        rateChipArr[i] = new RectangleF(plotLeft + slotW * (i + 0.5f) - tSize.Width / 2f - 2f, chipCy - chipH / 2f, tSize.Width + 4f, chipH);
-                        rateChipValid[i] = true;
-                    }
-                }
-
-                // 悬停列高亮（贯穿上下两个区）
+                // 悬停列高亮
                 if (_hoverIndex >= 0 && _hoverIndex < N)
                 {
                     using (var hl = new SolidBrush(Color.FromArgb(16, 0, 0, 0)))
@@ -1721,17 +1639,46 @@ namespace OpenCodeGoUsage
                     }
                 }
 
-                // ----- 红绿柱 + token 五色堆叠柱 -----
+                // 每个点位的柱顶位置（蓝点高度 = 该时段合计 token 所在档位）
+                float[] dotYArr = new float[N];
+                for (int i = 0; i < N; i++)
+                {
+                    Bucket b = Buckets[i];
+                    dotYArr[i] = float.NaN;
+                    if (!b.HasData || b.Tokens <= 0) { continue; }
+                    float frac;
+                    if (TierAxis)
+                    {
+                        double v = b.Tokens;
+                        if (v <= 1000000.0) { frac = 0f; }
+                        else if (v >= 100000000.0) { frac = 1f; }
+                        else
+                        {
+                            int ti = 0;
+                            while (ti < 8 && v > tierAnchor[ti]) { ti++; }
+                            double lo = tierAnchor[ti - 1], hi = tierAnchor[ti];
+                            frac = (float)((ti - 1 + (v - lo) / (hi - lo)) / 8.0);
+                        }
+                    }
+                    else
+                    {
+                        frac = maxTok > 0 ? (float)(b.Tokens / maxTok) : 0f;
+                    }
+                    dotYArr[i] = yTierBot - frac * tierSpan;
+                }
+
+                // ----- 红绿柱 + token 五色堆叠柱 + 柱顶蓝点的上下标签 -----
                 using (var bUp = new SolidBrush(CTextUp))
                 for (int i = 0; i < N; i++)
                 {
                     Bucket b = Buckets[i];
-                    if (!b.HasData || b.Tokens <= 0) { continue; }
+                    if (float.IsNaN(dotYArr[i])) { continue; }
                     double total = b.Tokens;
                     float cx = plotLeft + slotW * (i + 0.5f);
                     float xL = cx - barW / 2f;
+                    float dotY = dotYArr[i];
 
-                    // 顶部 1/5：红绿柱（整体空间按输入/输出占比各自分布）
+                    // 顶部 1/5：红绿柱（按输入/输出占比）
                     float zTop = plotTop + 2f;
                     float zBot = zoneAEnd - 3f;
                     float zH = zBot - zTop;
@@ -1755,30 +1702,10 @@ namespace OpenCodeGoUsage
                         }
                     }
 
-                    // 柱高（左轴 token 九档）
-                    float frac;
-                    if (TierAxis)
-                    {
-                        double v = b.Tokens;
-                        if (v <= 1000000.0) { frac = 0f; }
-                        else if (v >= 100000000.0) { frac = 1f; }
-                        else
-                        {
-                            int ti = 0;
-                            while (ti < 8 && v > tierAnchor[ti]) { ti++; }
-                            double lo = tierAnchor[ti - 1], hi = tierAnchor[ti];
-                            frac = (float)((ti - 1 + (v - lo) / (hi - lo)) / 8.0);
-                        }
-                    }
-                    else
-                    {
-                        frac = maxTok > 0 ? (float)(b.Tokens / maxTok) : 0f;
-                    }
-                    float colTop = yTierBot - frac * tierSpan;
+                    // 柱身：自下而上 黄<90、灰90-95、橙95-99、粉99-99.9、紫≥99.9（各段高度 = 该档 token 占比）
+                    float colTop = dotY;
                     float colH = yTierBot - colTop;
                     if (colH < 2.5f) { colTop = yTierBot - 2.5f; colH = 2.5f; }
-
-                    // 柱内五色：该时段 token 按命中率档位的占比（自下而上：<90 黄 → ≥99.9 紫）
                     double sumBands = b.BRed + b.BWhite + b.BOrange + b.BPink + b.BPurple;
                     if (sumBands <= 0.0)
                     {
@@ -1807,49 +1734,51 @@ namespace OpenCodeGoUsage
                         FillBand(g, xL, barW, yCur, h, CPurple, false);
                     }
 
-                    // 柱顶：合计 token 标签（密集时只在悬停列显示）
                     if (!dense || i == _hoverIndex)
                     {
+                        // 点上方：合计 token（含缓存读）
                         string tokText = ShortTokens(b.Tokens);
                         SizeF kSize = g.MeasureString(tokText, fBold);
-                        float tokLabelY = colTop - 12f;
-                        if (rateChipValid[i])
-                        {
-                            RectangleF tr = new RectangleF(cx - kSize.Width / 2f - 1f, tokLabelY - kSize.Height / 2f, kSize.Width + 2f, kSize.Height);
-                            if (tr.IntersectsWith(rateChipArr[i])) { tokLabelY = rateChipArr[i].Top - 2f - kSize.Height / 2f; }
-                        }
+                        float tokLabelY = dotY - 14f;
                         if (tokLabelY - kSize.Height / 2f < plotTop + 1f) { tokLabelY = plotTop + 1f + kSize.Height / 2f; }
                         using (var tokBg = new SolidBrush(Color.FromArgb(228, 255, 255, 255)))
                         {
                             g.FillRectangle(tokBg, cx - kSize.Width / 2f - 1f, tokLabelY - kSize.Height / 2f, kSize.Width + 2f, kSize.Height);
                         }
                         g.DrawString(tokText, fBold, bUp, cx, tokLabelY, sfCenter);
+
+                        // 点下方：该时段平均缓存命中率%（按档位着色）
+                        string tText = b.Rate.ToString("0.0", CultureInfo.InvariantCulture) + "%";
+                        Color tColor;
+                        if (b.Rate >= 99.9) { tColor = Color.FromArgb(106, 44, 145); }
+                        else if (b.Rate >= 99.0) { tColor = Color.FromArgb(194, 24, 91); }
+                        else if (b.Rate >= 95.0) { tColor = Color.FromArgb(179, 95, 0); }
+                        else { tColor = Color.FromArgb(160, 40, 20); }
+                        SizeF tSize = g.MeasureString(tText, fBold);
+                        float chipH = tSize.Height + 2f;
+                        float chipCy = dotY + 15f;
+                        if (chipCy + chipH / 2f > plotBottom - 1f) { chipCy = dotY - 15f; }
+                        RectangleF chip = new RectangleF(cx - tSize.Width / 2f - 2f, chipCy - chipH / 2f, tSize.Width + 4f, chipH);
+                        using (var chipBrush = new SolidBrush(Color.FromArgb(242, 255, 255, 255)))
+                        {
+                            g.FillRectangle(chipBrush, chip);
+                        }
+                        using (var chipPen = new Pen(Color.FromArgb(190, 190, 190), 0.8f))
+                        {
+                            g.DrawRectangle(chipPen, chip.X, chip.Y, chip.Width, chip.Height);
+                        }
+                        using (var tb = new SolidBrush(tColor))
+                        {
+                            g.DrawString(tText, fBold, tb, cx, chip.Y + chip.Height / 2f, sfCenter);
+                        }
                     }
                 }
 
-                // ----- 90% 标准线 + 右侧命中率刻度（先画线和刻度，再画命中率曲线/圆点/标签）-----
-                using (var penStd = new Pen(Color.Black, 2.2f))
-                {
-                    g.DrawLine(penStd, plotLeft - 4f, y0, plotRight + 4f, y0);
-                }
-                for (int ri = 0; ri < rateLabels.Length; ri++)
-                {
-                    float ry = rateYBot - RateFrac(RateAnchors[ri]) * rateSpan;
-                    bool is90 = ri == 3;
-                    using (var penTick = new Pen(is90 ? Color.Black : Color.FromArgb(120, 120, 120), is90 ? 1.8f : 1f))
-                    {
-                        g.DrawLine(penTick, plotRight, ry, plotRight + 4f, ry);
-                    }
-                    if (is90) { g.DrawString(rateLabels[ri], fNinety, Brushes.Black, plotRight + 7f, ry, sfLeft); }
-                    else { g.DrawString(rateLabels[ri], fTick, Brushes.DimGray, plotRight + 7f, ry, sfLeft); }
-                }
-                g.DrawString("命中率%", fSmall, Brushes.Black, plotRight + 6f, rateYTop - 10f, sfLeft);
-
-                // ----- 平均缓存命中率曲线（蓝线+圆点，真实百分比刻度）-----
+                // ----- 蓝色曲线（连接各柱顶圆点 = 合计 token 走势）-----
                 var pts = new List<PointF>();
                 for (int i = 0; i < N; i++)
                 {
-                    if (!float.IsNaN(rateYArr[i])) { pts.Add(new PointF(plotLeft + slotW * (i + 0.5f), rateYArr[i])); }
+                    if (!float.IsNaN(dotYArr[i])) { pts.Add(new PointF(plotLeft + slotW * (i + 0.5f), dotYArr[i])); }
                 }
                 if (pts.Count >= 2)
                 {
@@ -1861,38 +1790,12 @@ namespace OpenCodeGoUsage
                 }
                 for (int i = 0; i < N; i++)
                 {
-                    if (float.IsNaN(rateYArr[i])) { continue; }
-                    Bucket b = Buckets[i];
+                    if (float.IsNaN(dotYArr[i])) { continue; }
                     float cx = plotLeft + slotW * (i + 0.5f);
-                    float ry = rateYArr[i];
-
-                    if (rateChipValid[i])
-                    {
-                        string tText = b.Rate.ToString("0.0", CultureInfo.InvariantCulture) + "%";
-                        Color tColor;
-                        if (b.Rate >= 99.9) { tColor = Color.FromArgb(106, 44, 145); }
-                        else if (b.Rate >= 99.0) { tColor = Color.FromArgb(194, 24, 91); }
-                        else if (b.Rate >= 95.0) { tColor = Color.FromArgb(179, 95, 0); }
-                        else { tColor = Color.FromArgb(160, 40, 20); }
-                        RectangleF chip = rateChipArr[i];
-                        using (var chipBrush = new SolidBrush(Color.FromArgb(242, 255, 255, 255)))
-                        {
-                            g.FillRectangle(chipBrush, chip);
-                        }
-                        using (var chipPen = new Pen(Color.FromArgb(190, 190, 190), 0.8f))
-                        {
-                            g.DrawRectangle(chipPen, chip.X, chip.Y, chip.Width, chip.Height);
-                        }
-                        using (var tb = new SolidBrush(tColor))
-                        {
-                            g.DrawString(tText, fBold, tb, chip.X + chip.Width / 2f, chip.Y + chip.Height / 2f, sfCenter);
-                        }
-                    }
-
-                    // 圆点（白底 + 蓝环 + 蓝点）
-                    using (var bw = new SolidBrush(Color.White)) { g.FillEllipse(bw, cx - 6.0f, ry - 6.0f, 12f, 12f); }
-                    using (var penB = new Pen(CCurve, 2.1f)) { g.DrawEllipse(penB, cx - 4.8f, ry - 4.8f, 9.6f, 9.6f); }
-                    using (var bb = new SolidBrush(CCurve)) { g.FillEllipse(bb, cx - 2.0f, ry - 2.0f, 4f, 4f); }
+                    float cy = dotYArr[i];
+                    using (var bw = new SolidBrush(Color.White)) { g.FillEllipse(bw, cx - 6.0f, cy - 6.0f, 12f, 12f); }
+                    using (var penB = new Pen(CCurve, 2.1f)) { g.DrawEllipse(penB, cx - 4.8f, cy - 4.8f, 9.6f, 9.6f); }
+                    using (var bb = new SolidBrush(CCurve)) { g.FillEllipse(bb, cx - 2.0f, cy - 2.0f, 4f, 4f); }
                 }
 
                 // ----- 边框 / 左侧 token 九档刻度 / X 轴刻度 -----
@@ -1918,6 +1821,34 @@ namespace OpenCodeGoUsage
                     if (i % labelStep != 0) { continue; }
                     float cx = plotLeft + slotW * (i + 0.5f);
                     g.DrawString(Buckets[i].XLabel, fX, Buckets[i].HasData ? Brushes.Black : Brushes.Gray, cx, plotBottom + 12f, sfCenter);
+                }
+
+                // ----- 右侧：颜色 = 缓存命中率档位图例（取代原右侧百分比刻度）-----
+                if (legendReserve > 0f)
+                {
+                    float lgX = plotRight + 10f;
+                    float avail = plotBottom - zoneAEnd;
+                    float itemH = avail >= 215f ? 20f : 16f;
+                    float blockH = 38f + 5f * itemH + 34f;
+                    float lgTop = zoneAEnd + Math.Max(2f, (avail - blockH) / 2f);
+                    using (var lgBrush = new SolidBrush(Color.FromArgb(17, 17, 17)))
+                    using (var lgNoteBrush = new SolidBrush(Color.FromArgb(80, 80, 80)))
+                    {
+                        g.DrawString("缓存命中率档位", fBold, lgBrush, lgX, lgTop);
+                        g.DrawString("颜色 = 该段 token 命中率", fLg, lgNoteBrush, lgX, lgTop + 17f);
+                        string[] lgNames = new string[] { "紫 ≥99.9%", "粉 99%–99.9%", "橙 95%–99%", "灰 90%–95%", "黄 <90%（掉缓存）" };
+                        Color[] lgCols = new Color[] { CPurple, CPink, COrange, CGray, CYellow };
+                        float ly = lgTop + 38f;
+                        for (int k = 0; k < lgNames.Length; k++)
+                        {
+                            using (var sw = new SolidBrush(lgCols[k])) { g.FillRectangle(sw, lgX, ly, 13f, 12f); }
+                            using (var penSw = new Pen(Color.FromArgb(140, 140, 140), 0.8f)) { g.DrawRectangle(penSw, lgX, ly, 13f, 12f); }
+                            g.DrawString(lgNames[k], fLg, lgBrush, new RectangleF(lgX + 18f, ly - 2f, 116f, 16f), sfLeft);
+                            ly += itemH;
+                        }
+                        g.DrawString("黄/灰分界 = 90% 标准线", fLg, lgNoteBrush, lgX, ly + 4f);
+                        g.DrawString("平均命中率见蓝点下方标签", fLg, lgNoteBrush, lgX, ly + 19f);
+                    }
                 }
             }
         }
@@ -3053,6 +2984,29 @@ namespace OpenCodeGoUsage
             return key;
         }
 
+        private sealed class HelperResult
+        {
+            public string Out = "";
+            public string Err = "";
+        }
+
+        private static HelperResult RunHelper(string python, string args)
+        {
+            var r = new HelperResult();
+            try
+            {
+                string so, se;
+                Proc.Run(python, args, out so, out se);
+                r.Out = so ?? "";
+                r.Err = se ?? "";
+            }
+            catch (Exception ex)
+            {
+                r.Err = ex.Message;
+            }
+            return r;
+        }
+
         public static void LoadCalls(Snapshot snap, int days, List<string> warnings)
         {
             string python = Proc.FindPython();
@@ -3070,9 +3024,22 @@ namespace OpenCodeGoUsage
             if (!File.Exists(helper)) { warnings.Add("缺少 ccswitch-claude-calls.py：" + helper); return; }
             // CC Switch 数据库不是必需的：没有它时助手脚本仍会合并 Codex 本机会话日志与 OpenCode 桌面版本机库。
             string sinceArg = since.ToString("yyyy-MM-dd");
-            string stdout, stderr;
+            string baseArgs = Proc.Quote(helper) + " " + Proc.Quote(db) + " " + sinceArg + " ";
 
-            Proc.Run(python, Proc.Quote(helper) + " " + Proc.Quote(db) + " " + sinceArg + " calls", out stdout, out stderr);
+            // 性能：calls / hourly / daily / window 四路互相独立，并行读取（原来串行要等 4 次 Python 扫描本机日志）
+            string[] modes = new string[] { "calls", "hourly", "daily", "window" };
+            HelperResult[] results = new HelperResult[modes.Length];
+            Thread[] workers = new Thread[modes.Length];
+            for (int k = 0; k < modes.Length; k++)
+            {
+                int kk = k;
+                workers[k] = new Thread(delegate() { results[kk] = RunHelper(python, baseArgs + modes[kk]); });
+                workers[k].IsBackground = true;
+                workers[k].Start();
+            }
+            for (int k = 0; k < workers.Length; k++) { workers[k].Join(); }
+
+            string stdout = results[0].Out;
             foreach (string line in stdout.Split(new char[] { '\n' }))
             {
                 string text = line.TrimEnd('\r');
@@ -3110,9 +3077,9 @@ namespace OpenCodeGoUsage
                 snap.Calls.Add(row);
             }
 
-            ParseBucket(python, helper, db, sinceArg, "hourly", snap.Hourly);
-            ParseBucket(python, helper, db, sinceArg, "daily", snap.Daily);
-            ParseWindow(python, helper, db, sinceArg, snap);
+            ParseBucketText(results[1].Out, snap.Hourly);
+            ParseBucketText(results[2].Out, snap.Daily);
+            ParseWindowText(results[3].Out, snap);
 
             foreach (CallRow row in snap.Calls)
             {
@@ -3131,10 +3098,8 @@ namespace OpenCodeGoUsage
             snap.CodexSummary = string.Join("，", codexParts.ToArray());
         }
 
-        private static void ParseBucket(string python, string helper, string db, string sinceArg, string mode, List<HourItem> target)
+        private static void ParseBucketText(string stdout, List<HourItem> target)
         {
-            string stdout, stderr;
-            Proc.Run(python, Proc.Quote(helper) + " " + Proc.Quote(db) + " " + sinceArg + " " + mode, out stdout, out stderr);
             foreach (string line in stdout.Split(new char[] { '\n' }))
             {
                 string text = line.TrimEnd('\r');
@@ -3178,10 +3143,8 @@ namespace OpenCodeGoUsage
             }
         }
 
-        private static void ParseWindow(string python, string helper, string db, string sinceArg, Snapshot snap)
+        private static void ParseWindowText(string stdout, Snapshot snap)
         {
-            string stdout, stderr;
-            Proc.Run(python, Proc.Quote(helper) + " " + Proc.Quote(db) + " " + sinceArg + " window", out stdout, out stderr);
             foreach (string line in stdout.Split(new char[] { '\n' }))
             {
                 string text = line.TrimEnd('\r');
@@ -3941,6 +3904,8 @@ namespace OpenCodeGoUsage
             var snap = new Snapshot();
             snap.Stamp = DateTime.Now.ToString("yyyy.MM.dd HH:mm:ss");
             snap.ExpectedModel = string.IsNullOrEmpty(expectedModel) ? ExpectedDefault : expectedModel;
+            snap.Days = days;
+            int safeDays = Math.Max(1, days);
 
             // Local request history must remain available even if an old account key
             // is rejected. Previously FetchQuota threw before LoadConnectivity ran,
@@ -3948,22 +3913,60 @@ namespace OpenCodeGoUsage
             Step("① 读取 API 密钥");
             string key = FindKey(snap.Warnings);
             snap.KeyMasked = MaskKey(key);
+            Proc.FindPython();   // 预热 Python 路径缓存，避免多线程同时探测
+
+            // ---- 并行阶段：额度接口 HTTP + 本机各数据源同时读取（互不依赖，原来串行要 20 秒以上）----
+            Step("② 并行读取：额度接口 / 本机请求记录 / 会话日志 / 官方用量 / 耗时档位");
+            var wQuota = new List<string>();
+            var wCalls = new List<string>();
+            var wZero = new List<string>();
+            var wLimits = new List<string>();
+            var wConn = new List<string>();
+            var wRate = new List<string>();
+            string quotaBody = null;
+            Exception quotaError = null;
+            string offLine = "";
+            string offTip = "";
+            Dictionary<string, CodexDur> codexDurs = null;
+
+            var tasks = new List<Task>();
             if (key != null)
             {
-                try
+                tasks.Add(Task.Factory.StartNew(delegate()
                 {
-                    Step("② 查询额度接口（5 小时 / 每周 / 每月）");
-                    string body = FetchQuota(key);
-                    snap.RawBody = body;
-                    ParseQuota(body, snap);
+                    try { quotaBody = FetchQuota(key); }
+                    catch (Exception ex) { quotaError = ex; }
+                }));
+            }
+            tasks.Add(Task.Factory.StartNew(delegate() { try { LoadCalls(snap, safeDays, wCalls); } catch (Exception ex) { wCalls.Add("读取本机调用记录失败：" + ex.Message); } }));
+            tasks.Add(Task.Factory.StartNew(delegate() { try { LoadZeroMiss(snap, wZero); } catch (Exception ex) { wZero.Add("读取整段未命中统计失败：" + ex.Message); } }));
+            tasks.Add(Task.Factory.StartNew(delegate() { try { LoadLimits(snap, wLimits); } catch (Exception ex) { wLimits.Add("读取官方额度表失败：" + ex.Message); } }));
+            tasks.Add(Task.Factory.StartNew(delegate() { try { string t; offLine = OfficialTotalsLine(out t); offTip = t ?? ""; } catch (Exception ex) { offTip = ex.Message; } }));
+            tasks.Add(Task.Factory.StartNew(delegate() { try { LoadConnectivity(snap, 300, wConn); } catch (Exception ex) { wConn.Add("读取最近请求连通性失败：" + ex.Message); } }));
+            tasks.Add(Task.Factory.StartNew(delegate() { try { LoadRate429(snap, wRate); } catch (Exception ex) { wRate.Add("读取 429 限流统计失败：" + ex.Message); } }));
+            tasks.Add(Task.Factory.StartNew(delegate() { try { codexDurs = LoadCodexDurations(); } catch { codexDurs = new Dictionary<string, CodexDur>(); } }));
+
+            Task.WaitAll(tasks.ToArray());
+            AppendWarnings(snap.Warnings, wCalls);
+            AppendWarnings(snap.Warnings, wZero);
+            AppendWarnings(snap.Warnings, wLimits);
+            AppendWarnings(snap.Warnings, wConn);
+            AppendWarnings(snap.Warnings, wRate);
+
+            if (key != null)
+            {
+                if (quotaError != null)
+                {
+                    snap.Warnings.Add("额度查询失败，但本机请求记录已继续刷新：" + quotaError.Message);
+                }
+                else
+                {
+                    snap.RawBody = quotaBody ?? "";
+                    ParseQuota(snap.RawBody, snap);
                     if (snap.Quota.Count == 0)
                     {
                         snap.Warnings.Add("额度接口返回了非预期内容，原始返回见“按小时分布”页。");
                     }
-                }
-                catch (Exception ex)
-                {
-                    snap.Warnings.Add("额度查询失败，但本机请求记录已继续刷新：" + ex.Message);
                 }
             }
             else
@@ -3971,18 +3974,14 @@ namespace OpenCodeGoUsage
                 snap.Warnings.Add("没有找到 API Key，本次只显示调用记录。新账号可直接填写 oc_sk_ 密钥。");
             }
 
-            Step("③ 汇总 CC S 本机请求记录 / 套餐窗口余量");
-            LoadCalls(snap, days, snap.Warnings);
-            LoadQuotaTokens(snap, snap.Warnings);
-            LoadZeroMiss(snap, snap.Warnings);
-            LoadLimits(snap, snap.Warnings);
+            Step("③ 汇总套餐窗口余量 / 官方用量");
+            LoadQuotaTokens(snap, wQuota);   // 依赖额度重置时间，放在并行阶段之后
+            AppendWarnings(snap.Warnings, wQuota);
             LoadOfficialQuotaFallback(snap);      // 本机没有 CC S 记录时，用官方用量导出 CSV 的按日汇总补全窗口 token / 前三模型
-            Step("④ 查询官方用量接口（v2 export）");
-            snap.OfficialTotals = OfficialTotalsLine(out snap.OfficialTotalsTip);
-            Step("⑤ 读取 Codex / Claude 会话日志（最近 10 次连通性 + 429 检测）");
-            LoadConnectivity(snap, 300, snap.Warnings);
+            snap.OfficialTotals = offLine ?? "";
+            snap.OfficialTotalsTip = offTip ?? "";
+
             AppendConsoleLogRows(snap);           // 本机没有 CC S/Codex/OpenCode 桌面记录时，用已导入的上游控制台日志作基准
-            LoadRate429(snap, snap.Warnings);   // 采样 300 条：表格只显示最新 10 条；缓存检测要够深，避免被 Codex 挤掉 Claude
             foreach (ConnRow recent in snap.Conn)
             {
                 if (recent.AppType != "claude-desktop") { continue; }
@@ -3994,9 +3993,10 @@ namespace OpenCodeGoUsage
                 }
                 break;
             }
-            Step("⑥ 合并思考档位与耗时");
+
+            Step("④ 合并思考档位与耗时");
             ApplyThink(snap.Conn, LoadThinkSamples());
-            ApplyCodexDurations(snap.Conn, LoadCodexDurations());
+            ApplyCodexDurations(snap.Conn, codexDurs ?? new Dictionary<string, CodexDur>());
 
             if (writeCsv)
             {
@@ -4010,6 +4010,12 @@ namespace OpenCodeGoUsage
                 }
             }
             return snap;
+        }
+
+        private static void AppendWarnings(List<string> target, List<string> source)
+        {
+            if (target == null || source == null) { return; }
+            for (int i = 0; i < source.Count; i++) { target.Add(source[i]); }
         }
     }
     // ================= 会话风控 / 自动中断 / 新会话稳定测试 / 恢复继续 =================
@@ -6058,6 +6064,14 @@ namespace OpenCodeGoUsage
         private bool daysFilling;
         private int lastQueryDays = -1;
         private bool daysRequeryDone;
+        // 后台取数队列：同一时间只跑一个 Gather；期间用户再改天数/配置只更新请求号，旧结果作废并立即按最新请求重取
+        private readonly object refreshGate = new object();
+        private int refreshRequestId = 0;
+        private int refreshReqDays = 1;
+        private string refreshReqExpected = "";
+        private bool refreshReqWriteCsv = false;
+        private bool refreshReqSilent = false;
+        private bool refreshLoopRunning = false;
         private ComboBox cboWindowApp;
         private ComboBox cboWindowSort;
         private Label lblWindowCaption;
@@ -7117,7 +7131,7 @@ namespace OpenCodeGoUsage
 
             // 顶部大段说明精简为一行，放进「统计维度」同行的右侧；原说明行的高度让给图表
             var hint = new Label();
-            hint.Text = "复合图：上红绿柱=输入/输出占比；下方柱高=token(左轴九档)，柱内五色=命中率档位占比(黄<90/灰90-95/橙95-99/粉99-99.9/紫≥99.9)；蓝线+点=平均命中率%(右轴真实刻度，黑线=90%标准线，线上≥90%/线下<90%)；悬停看明细";
+            hint.Text = "复合图：上红绿柱=输入/输出占比；下方柱高=token(左轴九档)，柱内颜色=该段token实际命中率档位(黄<90/灰90-95/橙95-99/粉99-99.9/紫≥99.9，见右侧颜色图例)；蓝点=柱顶+平均命中率%与token值；悬停看明细";
             hint.AutoSize = true;
             hint.ForeColor = Color.DimGray;
             hint.Font = new Font("Microsoft YaHei UI", 7.8F);
@@ -7221,9 +7235,18 @@ namespace OpenCodeGoUsage
             }
             List<HourItem> source = byDay ? lastSnap.Daily : lastSnap.Hourly;
 
+            // 查看天数即时渲染：快照已覆盖所选天数时，先从已加载快照里按日期过滤，立即刷新图表；
+            // 所选天数大于快照覆盖范围时，图表先维持已加载范围（标题如实标注“正在更新到最近 N 天…”），等后台取数完成后自动切换。
+            int viewDays = numDays != null ? (int)numDays.Value : 0;
+            int snapDays = lastSnap.Days > 0 ? lastSnap.Days : viewDays;
+            bool pendingMore = viewDays > snapDays && snapDays > 0;
+            int chartDays = pendingMore ? snapDays : (viewDays > 0 ? viewDays : snapDays);
+            string minDate = chartDays > 0 ? DateTime.Today.AddDays(-(chartDays - 1)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "";
+
             var agg = new Dictionary<string, TokenCompositeChart.Bucket>();
             foreach (HourItem item in source)
             {
+                if (minDate.Length > 0 && string.CompareOrdinal(item.Bucket, minDate) < 0) { continue; }
                 TokenCompositeChart.Bucket b;
                 if (!agg.TryGetValue(item.Bucket, out b))
                 {
@@ -7274,11 +7297,11 @@ namespace OpenCodeGoUsage
 
             chartTokens.Buckets = list;
             chartTokens.TierAxis = !byDay;
-            int chartDays = numDays != null ? (int)numDays.Value : 0;
             string chartDaysTag = chartDays > 0 ? ("最近 " + chartDays.ToString(CultureInfo.InvariantCulture) + " 天 · ") : "";
+            string pendingTag = pendingMore ? (" · 正在更新到最近 " + viewDays.ToString(CultureInfo.InvariantCulture) + " 天…") : "";
             chartTokens.Title = byDay
-                ? (chartDaysTag + "按天多指标复合分布图（等宽柱形 · 百分比区间 · 分时红绿）")
-                : (chartDaysTag + "按小时多指标复合分布图（含日期 · 等宽柱形 · 百分比区间 · 分时红绿）");
+                ? (chartDaysTag + "按天多指标复合分布图（等宽柱形 · 百分比区间 · 分时红绿）" + pendingTag)
+                : (chartDaysTag + "按小时多指标复合分布图（含日期 · 等宽柱形 · 百分比区间 · 分时红绿）" + pendingTag);
             chartTokens.Invalidate();
         }
 
@@ -11087,7 +11110,9 @@ namespace OpenCodeGoUsage
                 return;
             }
             manualDays = true;
+            SyncDaysCombos(wanted);
             UpdateDaysHint();
+            RenderChart();
             RefreshData(false);
         }
 
@@ -11142,6 +11167,8 @@ namespace OpenCodeGoUsage
             }
             finally { daysFilling = false; }
             UpdateDaysHint();
+            SyncDaysCombos(days);
+            RenderChart();
             RefreshData(false);
         }
 
@@ -11149,7 +11176,9 @@ namespace OpenCodeGoUsage
         {
             manualDays = false;
             ApplySubscriptionDays();
+            SyncDaysCombos((int)numDays.Value);
             UpdateDaysHint();
+            RenderChart();
             RefreshData(false);
         }
 
@@ -13650,8 +13679,8 @@ namespace OpenCodeGoUsage
         AddSourceRow(grid, "「模型（实际）」为什么会出现 claude-fable-5：失败行（502/403/400…）上游没有返回，该列会回填成客户端请求的模型名，不代表真把 claude-fable-5 发给了上游；成功行才显示网关映射后的实际模型（如 deepseek-v4.1-flash）。", false);
         AddSourceRow(grid, "缓存命中率判定（额度页「当前缓存命中率」与弹窗）：样本只取单条 ≥5k token 的大请求，并排除冷启动（距上一条大请求 >10 分钟且完全未命中的那条不计）。判定窗口共 4 个：最近5条 / 10条 / 15条 / 20条（均为 ≥5k token 的大请求、已排除冷启动）。严格判定取样本足够的最长窗口（20 → 15 → 10 → 5），其中 15/20 条严格执行 94%；5/10 条容忍新会话工具调用的正常波动（单条未命中就是当轮新内容），只有 <80% 才算崩。60 分钟累计仅作参考显示，不参与判定。", false);
         AddSourceRow(grid, "告警阈值：实时缓存读 <94%（持续下降）或比基线（近期最好水平）猛降 ≥5 个点（如 99.9% → 94.9%）；命中后系统通知 + 程序内右下角弹窗（需手动确认，同一轮异常只提醒一次）。轮换支持状态：Claude 支持轮换（点「立即轮换会话值」并重启 Claude 桌面版）；Codex 暂未设置；OpenCode 不支持轮换。", false);
-        AddSourceRow(grid, "Token 曲线口径（复合分布图，按小时 / 按天，查看天数可选 1/3/7/14/30/90 天）：上方 1/5 红绿柱 = 输入/输出占比（上段红 = 输入 token 含缓存读 + 未命中输入，下段绿 = 输出 token）。下方 4/5：柱高 = 该时段合计 token（左轴九档 1M、5M、10M、20M、30M、50M、80M、100M、100M+，含缓存读，≥100M 归 100M+ 档）；柱内五色 = 该时段 token 的命中率档位构成（自下而上：黄 <90%、灰 90–95%、橙 95–99%、粉 99–99.9%、紫 ≥99.9%，各段高度 = 该档 token 占比）。", false);
-        AddSourceRow(grid, "命中率曲线（Token 曲线页下方 4/5 同区叠加）：蓝色曲线+圆点 = 该时段平均缓存命中率%，使用右侧专用真实百分比刻度（0%、50%、80%、90%、95%、99%、99.9%、100%，80% 以上分段放大）；点旁标签为平均值，≥90% 的标签在圆点上方，<90% 的标签在圆点下方。黑色水平线 = 90% 标准线：蓝点在线上方表示平均命中率 ≥90%，在线下方表示 <90%。点位过密（每格宽度 < 约 44 像素）时自动隐藏逐点文字标签，鼠标悬停显示该时段标签与明细。", false);
+        AddSourceRow(grid, "Token 曲线口径（复合分布图，按小时 / 按天，查看天数可选 1/3/7/14/30/90 天）：上方 1/5 红绿柱 = 输出（绿，下段）/ 输入（红，上段，含缓存读 + 未命中输入）token 占比。下方 4/5：柱高 = 该时段合计 token（左轴九档 1M、5M、10M、20M、30M、50M、80M、100M、100M+，含缓存读，≥100M 归 100M+ 档）；柱内五色 = 该时段 token 的实际缓存命中率档位构成（自下而上：黄 <90%、灰 90–95%、橙 95–99%、粉 99–99.9%、紫 ≥99.9%，各段高度 = 该档 token 占比）。右侧不是百分比刻度轴，而是「颜色 = 缓存命中率档位」图例：紫 ≥99.9%、粉 99–99.9%、橙 95–99%、灰 90–95%、黄 <90%（掉缓存）；黄/灰分界即 90% 标准线。", false);
+        AddSourceRow(grid, "蓝色曲线 + 圆点：圆点在该时段柱顶（点高 = 合计 token 档位），点上方标合计 token（含缓存读），点下方标该时段平均缓存命中率%（按命中率档位着色；低于 95% 用深红字提示）。平均命中率是该时段 token 加权均值，可能高于 90% 但仍含少量黄段（部分请求 <90%）。点位过密（每格宽度 < 约 44 像素）时自动隐藏逐点文字标签，鼠标悬停显示该时段标签与明细。", false);
         AddSourceRow(grid, "三种月套餐推算（额度页）：① 已用按实际（含已发生异常）+ 剩余额度按“稳定后理想缓存”折算，括号内为“纯按当前实际线性外推”；② 按本账号正常基准折算 = 从官方用量导出按天剔除大异常日（单日缓存读 <50%）后按 token 加权的缓存读占比；③ 按理想缓存命中率 99% 折算。折算系数 = 缓存读占比×1 + 未命中占比×50（未命中输入单价是缓存读的 50 倍）。「本次缓存异常已吃掉」= 推算② − 推算①纯线性（只给 token 数量，不做金额换算）。", false);
         AddSourceRow(grid, "月额度与价目来源：官方 /v1/models（每模型 go.monthly_usage = Go 套餐美元月额度；cost = 单价与 Peak 倍数）自动同步，6 小时缓存于 history\\go-models-cache.json；取不到时回退本地表。官方文档（每月限制 / 预估请求数）见 https://opencode.ai/docs/zh-cn/go。旧版 limit-config.json 的促销倍数已停用（恒取 1.0）。", false);
             lblSrcDb = AddSourceRow(grid, "调用记录来源：" + Loader.DbPath(), false);
@@ -13832,13 +13861,27 @@ namespace OpenCodeGoUsage
 
         private void RefreshData(bool silent)
         {
-            if (!btnRefresh.Enabled) { return; }
-
             int days = (int)numDays.Value;
-            lastQueryDays = days;
             string expected = txtExpected.Text.Trim();
             bool writeCsv = chkCsv.Checked;
-
+            bool queued;
+            lock (refreshGate)
+            {
+                refreshRequestId++;
+                refreshReqDays = days;
+                refreshReqExpected = expected;
+                refreshReqWriteCsv = writeCsv;
+                refreshReqSilent = silent;
+                queued = refreshLoopRunning;
+            }
+            lastQueryDays = days;
+            if (queued)
+            {
+                // 上一次查询还在进行：不丢弃本次选择，等当前 Gather 结束后立即按最新天数/配置重取。
+                lblStatus.ForeColor = Color.DarkGoldenrod;
+                lblStatus.Text = "查询中…（已改为最近 " + days.ToString(CultureInfo.InvariantCulture) + " 天，当前查询结束后立即按新天数重取）";
+                return;
+            }
             btnRefresh.Enabled = false;
             if (!silent) { Cursor = Cursors.WaitCursor; }
             if (!silent)
@@ -13846,9 +13889,25 @@ namespace OpenCodeGoUsage
                 lblStatus.ForeColor = Color.DarkGoldenrod;
                 lblStatus.Text = "查询中…";
             }
+            ThreadPool.QueueUserWorkItem(delegate { RefreshWorker(); });
+        }
 
-            ThreadPool.QueueUserWorkItem(delegate
+        // 后台取数循环：每次只保留最新一次请求；用户连续改天数/配置时，旧结果直接作废，不覆盖新状态。
+        private void RefreshWorker()
+        {
+            while (true)
             {
+                int reqId, days;
+                string expected;
+                bool writeCsv, silent;
+                lock (refreshGate)
+                {
+                    reqId = refreshRequestId;
+                    days = refreshReqDays;
+                    expected = refreshReqExpected;
+                    writeCsv = refreshReqWriteCsv;
+                    silent = refreshReqSilent;
+                }
                 Snapshot snap = null;
                 string error = null;
                 var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -13858,7 +13917,7 @@ namespace OpenCodeGoUsage
                     {
                         BeginInvoke((MethodInvoker)delegate
                         {
-                            SetStatus("查询中…" + step, Color.DarkGoldenrod);
+                            if (refreshLoopRunning) { SetStatus("查询中…" + step, Color.DarkGoldenrod); }
                         });
                     }
                     catch { }
@@ -13878,59 +13937,90 @@ namespace OpenCodeGoUsage
                 watch.Stop();
                 lastRefreshSeconds = watch.Elapsed.TotalSeconds;
 
+                bool stale;
+                lock (refreshGate) { stale = (refreshRequestId != reqId); }
+                if (stale)
+                {
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            lblStatus.ForeColor = Color.DarkGoldenrod;
+                            lblStatus.Text = "已切换到最新选择（最近 " + refreshReqDays.ToString(CultureInfo.InvariantCulture) + " 天），正在按新范围重新取数…";
+                        });
+                    }
+                    catch { }
+                    continue;
+                }
                 try
                 {
-                    BeginInvoke((MethodInvoker)delegate
-                    {
-                        Cursor = Cursors.Default;
-                        btnRefresh.Enabled = true;
-                        if (error != null)
-                        {
-                            if (silent)
-                            {
-                                lblStatus.ForeColor = Color.DarkGoldenrod;
-                                lblStatus.Text = "自动刷新失败（" + DateTime.Now.ToString("HH:mm:ss") + "），下一轮重试：" + error;
-                                Loader.AppendAutoRefreshLog("失败", error);
-                                UpdateAutoState(DateTime.Now.ToString("HH:mm:ss") + " 失败");
-                                return;
-                            }
-                            lblStatus.ForeColor = Color.Firebrick;
-                            lblStatus.Text = "查询失败：" + error;
-                            return;
-                        }
-                        Apply(snap);
-                        if (silent)
-                        {
-                            string officialNote = FetchOfficialUsageIfConfigured();
-                            string detail = "额度 " + snap.Quota.Count.ToString(CultureInfo.InvariantCulture) + " 项；密钥 "
-                                + snap.KeyMasked + "；" + officialNote;
-                            Loader.AppendAutoRefreshLog("成功", detail);
-                            UpdateAutoState(DateTime.Now.ToString("HH:mm:ss") + " 成功");
-                        }
-                        else if (!File.Exists(Loader.DbPath()))
-                        {
-                            // 新电脑没有 CC S：手动刷新也自动拉官方用量（API 密钥即可），让官方用量 / 窗口 token 基准尽快就绪
-                            string officialNote = FetchOfficialUsageIfConfigured();
-                            if (officialNote.IndexOf("失败", StringComparison.Ordinal) < 0)
-                            {
-                                string tip2;
-                                string tot2 = Loader.OfficialTotalsLine(out tip2);
-                                snap.OfficialTotals = tot2;
-                                snap.OfficialTotalsTip = tip2;
-                                if (tot2.Length > 0 && lblOfficialAll != null && !quotaViewAll)
-                                {
-                                    lblOfficialAll.Text = tot2;
-                                    lblOfficialAll.ForeColor = Color.FromArgb(20, 80, 150);
-                                }
-                            }
-                        }
-                    });
+                    BeginInvoke((MethodInvoker)delegate { FinishRefresh(reqId, snap, error, silent, days); });
                 }
                 catch (Exception)
                 {
+                    lock (refreshGate) { refreshLoopRunning = false; }
                 }
-            });
+                return;
+            }
         }
+
+        private void FinishRefresh(int reqId, Snapshot snap, string error, bool silent, int days)
+        {
+            bool stale;
+            lock (refreshGate) { stale = (refreshRequestId != reqId); }
+            if (stale)
+            {
+                // 后台结果即将显示前用户又改了选择：不应用旧结果，继续按最新请求重取。
+                lblStatus.ForeColor = Color.DarkGoldenrod;
+                lblStatus.Text = "已切换到最新选择（最近 " + refreshReqDays.ToString(CultureInfo.InvariantCulture) + " 天），正在按新范围重新取数…";
+                ThreadPool.QueueUserWorkItem(delegate { RefreshWorker(); });
+                return;
+            }
+            lock (refreshGate) { refreshLoopRunning = false; }
+            Cursor = Cursors.Default;
+            btnRefresh.Enabled = true;
+            if (error != null)
+            {
+                if (silent)
+                {
+                    lblStatus.ForeColor = Color.DarkGoldenrod;
+                    lblStatus.Text = "自动刷新失败（" + DateTime.Now.ToString("HH:mm:ss") + "），下一轮重试：" + error;
+                    Loader.AppendAutoRefreshLog("失败", error);
+                    UpdateAutoState(DateTime.Now.ToString("HH:mm:ss") + " 失败");
+                    return;
+                }
+                lblStatus.ForeColor = Color.Firebrick;
+                lblStatus.Text = "查询失败：" + error;
+                return;
+            }
+            Apply(snap);
+            if (silent)
+            {
+                string officialNote = FetchOfficialUsageIfConfigured();
+                string detail = "额度 " + snap.Quota.Count.ToString(CultureInfo.InvariantCulture) + " 项；密钥 "
+                    + snap.KeyMasked + "；" + officialNote;
+                Loader.AppendAutoRefreshLog("成功", detail);
+                UpdateAutoState(DateTime.Now.ToString("HH:mm:ss") + " 成功");
+            }
+            else if (!File.Exists(Loader.DbPath()))
+            {
+                // 新电脑没有 CC S：手动刷新也自动拉官方用量（API 密钥即可），让官方用量 / 窗口 token 基准尽快就绪
+                string officialNote = FetchOfficialUsageIfConfigured();
+                if (officialNote.IndexOf("失败", StringComparison.Ordinal) < 0)
+                {
+                    string tip2;
+                    string tot2 = Loader.OfficialTotalsLine(out tip2);
+                    snap.OfficialTotals = tot2;
+                    snap.OfficialTotalsTip = tip2;
+                    if (tot2.Length > 0 && lblOfficialAll != null && !quotaViewAll)
+                    {
+                        lblOfficialAll.Text = tot2;
+                        lblOfficialAll.ForeColor = Color.FromArgb(20, 80, 150);
+                    }
+                }
+            }
+        }
+
         private void RenderRequestEstimate(Snapshot snap)
         {
             if (lblReqEst == null) { return; }
